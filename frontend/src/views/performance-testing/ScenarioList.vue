@@ -46,8 +46,8 @@
       <el-table-column :label="t('performanceTesting.common.createdBy')" width="110" prop="created_by_name" />
       <el-table-column :label="t('performanceTesting.common.actions')" width="260" fixed="right">
         <template #default="{ row }">
-          <el-button size="small" type="primary" :disabled="row.enabled === false" @click="openExecute(row)">{{ t('performanceTesting.scenario.execute') }}</el-button>
-          <el-button size="small" @click="goEdit(row)">{{ t('performanceTesting.common.edit') }}</el-button>
+          <el-button size="small" type="primary" :disabled="row.enabled === false || !access.can('perf', row.project, 'run')" @click="openExecute(row)">{{ t('performanceTesting.scenario.execute') }}</el-button>
+          <el-button size="small" :disabled="!access.can('perf', row.project, 'edit')" @click="goEdit(row)">{{ t('performanceTesting.common.edit') }}</el-button>
           <el-dropdown @command="(c) => onMore(c, row)">
             <el-button size="small">{{ t('performanceTesting.common.more') }}<el-icon><ArrowDown /></el-icon></el-button>
             <template #dropdown>
@@ -127,6 +127,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'

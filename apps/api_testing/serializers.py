@@ -1,4 +1,6 @@
+from apps.governance.access import allowed
 from rest_framework import serializers
+from .redaction import MASK, redact, restore_masked
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from datetime import datetime
@@ -85,8 +87,22 @@ class ApiCollectionSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['created_at', 'updated_at']
 
+    def validate(self, attrs):
+        project = attrs.get('project', getattr(self.instance, 'project', None))
+        user = self.context['request'].user
+        if project and not user.is_superuser and project.owner_id != user.pk and not project.members.filter(pk=user.pk).exists():
+            raise serializers.ValidationError({'project': '无权访问此项目'})
+        if self.instance and self.instance.project_id != project.pk:
+            # A collection owns both requests and child collections. Moving it would also
+            # change who may see or erase their history.
+            raise serializers.ValidationError({'project': '不支持跨项目移动集合'})
+        parent = attrs.get('parent', getattr(self.instance, 'parent', None))
+        if parent and parent.project_id != project.pk:
+            raise serializers.ValidationError({'parent': '父集合必须属于同一项目'})
+        return attrs
+
     def get_children(self, obj):
-        children = obj.children.all()
+        children = obj.children.filter(project_id=obj.project_id)
         return ApiCollectionSerializer(children, many=True).data
 
 
@@ -107,6 +123,39 @@ class ApiRequestSerializer(serializers.ModelSerializer):
             'created_at', 'updated_at'
         ]
         read_only_fields = ['created_at', 'updated_at']
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if data.get('auth'):
+            data['auth'] = MASK
+        for field in ('headers', 'params', 'body', 'url'):
+            data[field] = redact(data[field])
+        return data
+
+    def validate(self, attrs):
+        instance = self.instance
+        if instance:
+            for key in ('auth', 'headers', 'params', 'body', 'url'):
+                if key in attrs:
+                    attrs[key] = restore_masked(attrs[key], getattr(instance, key))
+            if instance.collection_id:
+                from rest_framework.exceptions import PermissionDenied
+                fields = ('headers', 'params', 'body', 'url', 'auth', 'method', 'pre_request_script')
+                saved = {k: getattr(instance, k) for k in fields if k != 'auth' or instance.auth}
+                if (redact(saved) != saved and any(attrs.get(k, saved[k]) != saved[k] for k in saved)
+                        and not allowed(self.context['request'].user, 'api', 'manage').filter(
+                            pk=instance.collection.project_id).exists()):
+                    raise PermissionDenied('含凭证的请求仅可由项目管理员调整发送参数')
+        return attrs
+
+    def validate_collection(self, collection):
+        user = self.context['request'].user
+        if collection and not user.is_superuser and collection.project.owner_id != user.pk and not collection.project.members.filter(pk=user.pk).exists():
+            raise serializers.ValidationError('无权访问此集合')
+        old = self.instance.collection if self.instance else None
+        if old and old.project.owner_id != user.pk and (not collection or old.project_id != collection.project_id):
+            raise serializers.ValidationError('仅项目负责人可将请求移出项目')
+        return collection
 
     def create(self, validated_data):
         validated_data['created_by'] = self.context['request'].user
@@ -140,14 +189,17 @@ class EnvironmentSerializer(serializers.ModelSerializer):
         read_only_fields = ['created_at', 'updated_at', 'created_by', 'project_name']
 
     def validate(self, attrs):
-        if attrs.get('scope') == 'GLOBAL':
+        if self.instance and 'variables' in attrs:
+            attrs['variables'] = restore_masked(attrs['variables'], self.instance.variables)
+        if attrs.get('scope', getattr(self.instance, 'scope', None)) == 'GLOBAL':
             attrs['project'] = None
-        elif attrs.get('scope') == 'LOCAL' and not attrs.get('project'):
+        elif attrs.get('scope', getattr(self.instance, 'scope', None)) == 'LOCAL' and not attrs.get('project', getattr(self.instance, 'project', None)):
             raise serializers.ValidationError({'project': '局部环境变量必须关联项目'})
         return attrs
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        data['variables'] = redact(data['variables'])
         return data
 
     def create(self, validated_data):
@@ -155,10 +207,31 @@ class EnvironmentSerializer(serializers.ModelSerializer):
         return super().create(validated_data)
 
 
+class HistoryRequestSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ApiRequest
+        fields = ('id', 'name', 'method', 'request_type')
+
+
+class HistoryEnvironmentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Environment
+        fields = ('id', 'name')
+
+
 class RequestHistorySerializer(serializers.ModelSerializer):
-    request = ApiRequestSerializer(read_only=True)
-    environment = EnvironmentSerializer(read_only=True)
+    request = HistoryRequestSerializer(read_only=True)
+    environment = HistoryEnvironmentSerializer(read_only=True)
     executed_by = UserSerializer(read_only=True)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        request = self.context.get('request')
+        if request and 'managed_ids' not in self.context:
+            self.context['managed_ids'] = set(allowed(request.user, 'api', 'manage').values_list('pk', flat=True))
+        data['can_delete'] = bool(request and instance.request.collection_id and
+                                  instance.request.collection.project_id in self.context['managed_ids'])
+        return redact(data)
 
     class Meta:
         model = RequestHistory
@@ -208,11 +281,13 @@ class TestExecutionSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        # Reports refer to a suite by id/name; its editable scripts and auth are separate resources.
+        data['test_suite'] = {key: data['test_suite'][key] for key in ('id', 'name', 'project')}
         # 添加项目名称信息
         if instance.test_suite and instance.test_suite.project:
             data['project_name'] = instance.test_suite.project.name
             data['test_suite_name'] = instance.test_suite.name
-        return data
+        return redact(data)
 
 
 class ScheduledTaskSerializer(serializers.ModelSerializer):
@@ -242,6 +317,17 @@ class ScheduledTaskSerializer(serializers.ModelSerializer):
             'last_run_time', 'next_run_time', 'total_runs', 'successful_runs',
             'failed_runs', 'last_result', 'error_message', 'created_at', 'updated_at'
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.test_suite_id:
+            data['project'] = instance.test_suite.project_id
+        elif instance.api_request_id and instance.api_request.collection_id:
+            data['project'] = instance.api_request.collection.project_id
+        for field in ('last_result', 'error_message'):
+            if field in data:
+                data[field] = redact(data[field])
+        return data
 
     def get_notification_type_display(self, obj):
         """获取通知类型显示"""
@@ -431,6 +517,9 @@ class TaskExecutionLogSerializer(serializers.ModelSerializer):
     task_name = serializers.CharField(source='task.name', read_only=True)
     executed_by_name = serializers.CharField(source='executed_by.username', read_only=True)
 
+    def to_representation(self, instance):
+        return redact(super().to_representation(instance))
+
     class Meta:
         model = TaskExecutionLog
         fields = [
@@ -445,6 +534,9 @@ class TaskExecutionLogSerializer(serializers.ModelSerializer):
 
 
 class NotificationLogSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        return redact(super().to_representation(instance))
+
     """通知日志序列化器"""
     recipient_names = serializers.SerializerMethodField()
     status_display = serializers.SerializerMethodField()
@@ -559,6 +651,9 @@ class TaskNotificationSettingSerializer(serializers.ModelSerializer):
 
 
 class NotificationLogDetailSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        return redact(super().to_representation(instance))
+
     """通知日志详情序列化器"""
     notification_type_display = serializers.SerializerMethodField()
     status_display = serializers.SerializerMethodField()
@@ -657,7 +752,7 @@ class NotificationLogDetailSerializer(serializers.ModelSerializer):
             try:
                 notification_setting = obj.task.notification_settings.first()
                 if notification_setting and notification_setting.notification_type in ['webhook', 'both']:
-                    return obj.webhook_bot_info or {}
+                    return redact(obj.webhook_bot_info or {})
             except:
                 pass
         return None
@@ -734,6 +829,12 @@ class TaskNotificationSettingDetailSerializer(serializers.ModelSerializer):
                 'config_type': config.config_type
             }
         return None
+
+    def to_representation(self, instance):
+        return redact(super().to_representation(instance))
+
+    def validate_custom_webhook_bots(self, value):
+        return restore_masked(value, self.instance.custom_webhook_bots if self.instance else {})
 
     def get_webhook_bots_display(self, obj):
         """获取自定义webhook机器人显示"""
@@ -813,6 +914,7 @@ class AIServiceConfigSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AIServiceConfig
+        extra_kwargs = {'api_key': {'write_only': True, 'required': False}}
         fields = [
             'id', 'name', 'service_type', 'service_type_display',
             'role', 'role_display', 'api_key', 'base_url', 'model_name',

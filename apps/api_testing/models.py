@@ -1,6 +1,7 @@
 from django.db import models
 from django.contrib.auth import get_user_model
 from django.utils import timezone
+from .redaction import redact
 import json
 
 User = get_user_model()
@@ -151,6 +152,11 @@ class RequestHistory(models.Model):
     executed_by = models.ForeignKey(User, on_delete=models.CASCADE, verbose_name='执行者')
     executed_at = models.DateTimeField(auto_now_add=True, verbose_name='执行时间')
 
+    def save(self, *args, **kwargs):
+        for field in ('request_data', 'response_data', 'assertions_results', 'extract_results', 'error_message'):
+            setattr(self, field, redact(getattr(self, field)))
+        return super().save(*args, **kwargs)
+
     class Meta:
         db_table = 'api_request_histories'
         verbose_name = '请求历史'
@@ -226,6 +232,10 @@ class TestExecution(models.Model):
     results = models.JSONField(default=dict, verbose_name='执行结果')
     executed_by = models.ForeignKey(User, on_delete=models.CASCADE, verbose_name='执行者')
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
+
+    def save(self, *args, **kwargs):
+        self.results = redact(self.results)
+        return super().save(*args, **kwargs)
 
     class Meta:
         db_table = 'api_test_executions'
@@ -310,6 +320,11 @@ class ScheduledTask(models.Model):
     def __str__(self):
         return f"{self.name} ({self.get_task_type_display()})"
 
+    def save(self, *args, **kwargs):
+        self.last_result = redact(self.last_result)
+        self.error_message = redact(self.error_message)
+        return super().save(*args, **kwargs)
+
     def calculate_next_run(self):
         """计算下次运行时间"""
         from datetime import datetime, timedelta
@@ -385,6 +400,8 @@ class TaskExecutionLog(models.Model):
         return f"{self.task.name} - {self.created_at}"
 
     def save(self, *args, **kwargs):
+        self.result = redact(self.result)
+        self.error_message = redact(self.error_message)
         if self.start_time and self.end_time:
             self.duration = (self.end_time - self.start_time).total_seconds()
         super().save(*args, **kwargs)

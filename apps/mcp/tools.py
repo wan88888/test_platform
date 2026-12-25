@@ -5,6 +5,8 @@
 - 读工具同步即时返回；写工具 preview 同步、confirm 后异步执行返回 ID
 - 每次调用写 McpCallLog（写失败不阻断响应），7 天日志节流清理
 """
+from apps.governance.access import allowed
+from apps.api_testing.redaction import redact
 import json
 import logging
 import time
@@ -170,8 +172,13 @@ def list_projects(ctx: Context, limit: int = 20, offset: int = 0) -> dict:
             qs = act.accessible_projects(user).order_by('-created_at')
             total = qs.count()
             rows = list(qs[offset:offset + limit].values('id', 'name', 'status', 'created_at'))
-            return {'total': total, 'items': rows}
-        return _cache_get_or_set(key, build)
+            return {'total': total, 'items': redact(rows)}
+        result = _cache_get_or_set(key, build)
+        ids = [item['id'] for item in result['items']]
+        if act.accessible_projects(user).filter(pk__in=ids).count() != len(ids):
+            cache.delete(key)
+            return build()
+        return result
 
     return _run_tool(ctx, 'list_projects', {'limit': limit, 'offset': offset}, run)
 
@@ -196,7 +203,7 @@ def list_testcases(ctx: Context, project_id: int, limit: int = 20, offset: int =
             rows = list(qs.defer('description', 'preconditions', 'steps', 'expected_result')
                         [offset:offset + limit].values(
                             'id', 'title', 'priority', 'status', 'test_type', 'created_at'))
-            return {'total': total, 'items': rows}
+            return {'total': total, 'items': redact(rows)}
         return _cache_get_or_set(key, build)
 
     return _run_tool(ctx, 'list_testcases',
@@ -222,7 +229,7 @@ def list_api_requests(ctx: Context, project_id: int, limit: int = 20, offset: in
             total = qs.count()
             rows = list(qs.only('id', 'name', 'method', 'url', 'request_type')
                         [offset:offset + limit].values('id', 'name', 'method', 'url', 'request_type'))
-            return {'total': total, 'items': rows}
+            return {'total': total, 'items': redact(rows)}
         return _cache_get_or_set(key, build)
 
     return _run_tool(ctx, 'list_api_requests',
@@ -248,7 +255,7 @@ def list_ui_cases(ctx: Context, project_id: int, limit: int = 20, offset: int = 
             total = qs.count()
             rows = list(qs.only('id', 'name', 'status', 'priority', 'created_at')
                         [offset:offset + limit].values('id', 'name', 'status', 'priority', 'created_at'))
-            return {'total': total, 'items': rows}
+            return {'total': total, 'items': redact(rows)}
         return _cache_get_or_set(key, build)
 
     return _run_tool(ctx, 'list_ui_cases',
@@ -274,7 +281,7 @@ def list_perf_scenes(ctx: Context, project_id: int, limit: int = 20, offset: int
             total = qs.count()
             rows = list(qs.only('id', 'name', 'engine', 'enabled', 'created_at')
                         [offset:offset + limit].values('id', 'name', 'engine', 'enabled', 'created_at'))
-            return {'total': total, 'items': rows}
+            return {'total': total, 'items': redact(rows)}
         return _cache_get_or_set(key, build)
 
     return _run_tool(ctx, 'list_perf_scenes',
@@ -326,7 +333,7 @@ def analyze_failure(ctx: Context, execution_id: int) -> dict:
     def run(user):
         from apps.perf_testing.models import PerfExecution
         execution = PerfExecution.objects.filter(
-            id=execution_id, project__in=act.accessible_perf_projects(user)
+            id=execution_id, project__in=allowed(user, 'perf', 'run')
         ).first()
         if not execution:
             raise ToolError(f'压测执行 {execution_id} 不存在或无权限')

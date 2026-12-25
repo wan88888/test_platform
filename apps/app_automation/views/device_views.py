@@ -1,5 +1,10 @@
 # -*- coding: utf-8 -*-
 """APP设备管理视图"""
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from apps.governance.access import allowed, mark, require
+from ..device_access import ensure_available, ensure_idle, inventory, reassign
 import subprocess
 import base64
 from rest_framework import viewsets, status
@@ -31,17 +36,84 @@ def get_adb_path() -> str:
         return 'adb'
 
 
+class DeviceAccess(IsAuthenticated):
+    def has_permission(self, request, view):
+        if not super().has_permission(request, view):
+            return False
+        return request.user.is_superuser or view.action in ('list', 'retrieve', 'lock', 'unlock', 'screenshot')
+
+    def has_object_permission(self, request, view, obj):
+        mark(request, 'app', {obj.project_id} if obj.project_id else set())
+        if view.action in ('lock', 'screenshot', 'unlock'):
+            if view.action == 'unlock' and (obj.locked_by_id == request.user.pk or request.user.is_superuser):
+                if obj.lease_id:
+                    raise PermissionDenied('任务正在执行，不能手动解锁')
+                return True
+            if view.action == 'unlock':
+                return False
+            require(request, 'app', {obj.project_id} if obj.project_id else set(), 'run')
+            ensure_available(obj, request.user)
+        elif view.action in ('update', 'partial_update', 'destroy', 'disconnect'):
+            ensure_idle(obj)
+        return True
+
+
+def update_inventory(device_id, defaults):
+    with transaction.atomic():
+        device, created = AppDevice.objects.select_for_update().get_or_create(device_id=device_id, defaults=defaults)
+        if not created and not device.lease_id and not device.locked_by_id and device.status != 'locked':
+            for name, value in defaults.items():
+                setattr(device, name, value)
+            device.save(update_fields=[*defaults, 'updated_at'])
+        return device, created
+
+
 class AppDeviceViewSet(viewsets.ModelViewSet):
     """APP设备管理 ViewSet"""
     queryset = AppDevice.objects.all()
     serializer_class = AppDeviceSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [DeviceAccess]
     pagination_class = AppPagination
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ['status', 'connection_type']
+
+    def get_queryset(self):
+        rows = inventory(self.request.user)
+        project = self.request.query_params.get('project')
+        if project:
+            if not project.isdecimal() or len(project) > 18:
+                raise ValidationError('项目编号无效')
+            rows = rows.filter(project_id=int(project))
+        if self.action in ('lock', 'unlock', 'screenshot', 'disconnect', 'destroy', 'update', 'partial_update', 'assign'):
+            return rows.select_for_update()
+        return rows.select_related('project', 'locked_by').order_by('-updated_at', '-pk')
+
+    def dispatch(self, request, *args, **kwargs):
+        if kwargs.get('pk') and request.method not in ('GET', 'HEAD', 'OPTIONS'):
+            with transaction.atomic():
+                return super().dispatch(request, *args, **kwargs)
+        return super().dispatch(request, *args, **kwargs)
+
+    @action(detail=True, methods=['post'])
+    def assign(self, request, pk=None):
+        device = self.get_object()
+        if 'project' not in request.data:
+            raise ValidationError({'project': '请指定项目或明确回收设备'})
+        value = request.data['project']
+        if value is not None and (type(value) is not int or not 0 < value < 2**63):
+            raise ValidationError({'project': '项目编号无效'})
+        project = get_object_or_404(allowed(request.user, 'app'), pk=value) if value else None
+        device = reassign(request, device.pk, project)
+        return Response(self.get_serializer(device).data)
+
+    def perform_destroy(self, instance):
+        if instance.project_id:
+            raise ValidationError({'device': '请先回收已分配的设备'})
+        super().perform_destroy(instance)
+
     search_fields = ['device_id', 'name']
     
-    @action(detail=False, methods=['get'])
+    @action(detail=False, methods=['post'])
     def discover(self, request):
         """发现ADB设备"""
         try:
@@ -69,7 +141,7 @@ class AppDeviceViewSet(viewsets.ModelViewSet):
                     connection_type = 'usb'
                     ip_address = device_info.get('ip_address') or ''
                 
-                device, created = AppDevice.objects.update_or_create(
+                device, created = update_inventory(
                     device_id=device_info['device_id'],
                     defaults={
                         'name': device_info.get('name') or '',
@@ -118,13 +190,8 @@ class AppDeviceViewSet(viewsets.ModelViewSet):
     def unlock(self, request, pk=None):
         """释放设备"""
         device = self.get_object()
-        
-        if device.locked_by and device.locked_by != request.user:
-            return Response({
-                'success': False,
-                'message': '无权释放他人锁定的设备'
-            }, status=status.HTTP_403_FORBIDDEN)
-        
+        if device.status != 'locked':
+            raise ValidationError('设备未锁定')
         device.unlock()
         
         return Response({
@@ -190,7 +257,7 @@ class AppDeviceViewSet(viewsets.ModelViewSet):
             device_info = manager.connect_device(ip_address, port)
             
             # 创建或更新设备记录
-            device, created = AppDevice.objects.update_or_create(
+            device, created = update_inventory(
                 device_id=device_info['device_id'],
                 defaults={
                     'name': device_info.get('name') or '',

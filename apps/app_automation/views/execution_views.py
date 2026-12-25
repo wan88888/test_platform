@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
 """APP测试执行管理视图"""
+from apps.governance.access import mark, project_ids, scoped
+from apps.governance.policy import ProjectAccessMixin
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.filters import SearchFilter
-from django.db.models import Q
+from django.db.models import F, Q
 from django_filters.rest_framework import DjangoFilterBackend
 from django.utils import timezone
 from django.http import FileResponse, Http404
-from django.views.decorators.csrf import csrf_exempt
+from rest_framework.decorators import api_view
+from rest_framework.mixins import DestroyModelMixin
 import logging
 import os
 
@@ -21,18 +24,25 @@ from .test_case_views import AppPagination
 logger = logging.getLogger(__name__)
 
 
-class AppTestExecutionViewSet(viewsets.ModelViewSet):
+class AppTestExecutionViewSet(ProjectAccessMixin, DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
     """APP测试执行记录 ViewSet"""
     queryset = AppTestExecution.objects.all()
     serializer_class = AppTestExecutionSerializer
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend, SearchFilter]
-    filterset_fields = ['status', 'test_case', 'device']
-    search_fields = ['test_case__name', 'device__name', 'device__device_id', 'user__username']
+    filterset_fields = ['status', 'test_case']
+    search_fields = ['test_case__name', 'user__username', 'device__name', 'device__device_id']
     pagination_class = AppPagination
     
-    def get_queryset(self):
-        queryset = super().get_queryset()
+    def base_queryset(self):
+        queryset = super().base_queryset().select_related('test_case', 'device', 'user')
+        device_id = self.request.query_params.get('device')
+        if device_id:
+            if not device_id.isdecimal() or len(device_id) > 18:
+                return queryset.none()
+            queryset = queryset.filter(device_id=int(device_id))
+        if device_id or self.request.query_params.get('search'):
+            queryset = queryset.filter(Q(device=None) | Q(device__project_id=F('test_case__project_id')))
 
         # 支持 test_suite__isnull 过滤，用于区分单独执行和套件执行
         suite_isnull = self.request.query_params.get('test_suite__isnull')
@@ -115,11 +125,13 @@ class AppTestExecutionViewSet(viewsets.ModelViewSet):
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-@csrf_exempt
+@api_view(['GET'])
 def serve_report_file(request, execution_id, file_path=''):
     """提供 Allure 报告文件访问"""
     try:
-        execution = AppTestExecution.objects.get(id=execution_id)
+        rows = scoped(AppTestExecution.objects.filter(id=execution_id), request.user)
+        execution = rows.get()
+        mark(request, 'app', project_ids(rows))
         if not execution.report_path:
             raise Http404("报告路径不存在")
 
@@ -129,15 +141,17 @@ def serve_report_file(request, execution_id, file_path=''):
         report_dir = execution.report_path
         full_path = os.path.join(report_dir, file_path)
 
-        report_dir_abs = os.path.abspath(report_dir)
-        full_path_abs = os.path.abspath(full_path)
-        if not full_path_abs.startswith(report_dir_abs):
+        report_dir_abs = os.path.realpath(report_dir)
+        full_path_abs = os.path.realpath(full_path)
+        if os.path.commonpath([full_path_abs, report_dir_abs]) != report_dir_abs:
             raise Http404("无效的文件路径")
 
         if not os.path.exists(full_path_abs) or not os.path.isfile(full_path_abs):
             raise Http404("文件不存在")
 
-        return FileResponse(open(full_path_abs, 'rb'), content_type=_get_content_type(file_path))
+        response = FileResponse(open(full_path_abs, 'rb'), content_type=_get_content_type(file_path))
+        response['Cache-Control'] = 'private, no-store'
+        return response
     except AppTestExecution.DoesNotExist:
         raise Http404("执行记录不存在")
 

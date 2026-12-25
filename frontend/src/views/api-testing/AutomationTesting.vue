@@ -55,10 +55,10 @@
                 </el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item :command="{ action: 'run', suite }">{{ $t('apiTesting.automation.run') }}</el-dropdown-item>
-                    <el-dropdown-item :command="{ action: 'edit', suite }">{{ $t('apiTesting.common.edit') }}</el-dropdown-item>
-                    <el-dropdown-item :command="{ action: 'duplicate', suite }">{{ $t('apiTesting.common.copy') }}</el-dropdown-item>
-                    <el-dropdown-item :command="{ action: 'delete', suite }" divided>{{ $t('apiTesting.common.delete') }}</el-dropdown-item>
+                    <el-dropdown-item :disabled="!access.can('api', suite.project, 'run')" :command="{ action: 'run', suite }">{{ $t('apiTesting.automation.run') }}</el-dropdown-item>
+                    <el-dropdown-item :disabled="!access.can('api', suite.project, 'edit')" :command="{ action: 'edit', suite }">{{ $t('apiTesting.common.edit') }}</el-dropdown-item>
+                    <el-dropdown-item :disabled="!access.can('api', suite.project, 'edit')" :command="{ action: 'duplicate', suite }">{{ $t('apiTesting.common.copy') }}</el-dropdown-item>
+                    <el-dropdown-item :disabled="!access.can('api', suite.project, 'edit')" :command="{ action: 'delete', suite }" divided>{{ $t('apiTesting.common.delete') }}</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
@@ -79,11 +79,11 @@
             <div class="suite-title">
               <h4>{{ selectedSuite.name }}</h4>
               <div class="suite-actions">
-                <el-button type="success" @click="runTestSuite(selectedSuite)" :loading="running">
+                <el-button type="success" :disabled="!access.can('api', selectedSuite?.project, 'run')" @click="runTestSuite(selectedSuite)" :loading="running">
                   <el-icon><VideoPlay /></el-icon>
                   {{ $t('apiTesting.automation.runTest') }}
                 </el-button>
-                <el-button @click="editSuite(selectedSuite)">
+                <el-button :disabled="!access.can('api', selectedSuite?.project, 'edit')" @click="editSuite(selectedSuite)">
                   <el-icon><Edit /></el-icon>
                   {{ $t('apiTesting.common.edit') }}
                 </el-button>
@@ -103,7 +103,7 @@
           <div class="requests-section">
             <div class="section-header">
               <h5>{{ $t('apiTesting.automation.testRequests') }}</h5>
-              <el-button size="small" @click="showAddRequest">
+              <el-button size="small" :disabled="!access.can('api', selectedSuite?.project, 'edit')" @click="showAddRequest">
                 <el-icon><Plus /></el-icon>
                 {{ $t('apiTesting.automation.addRequest') }}
               </el-button>
@@ -135,10 +135,10 @@
               </el-table-column>
               <el-table-column :label="$t('apiTesting.common.operation')" width="150">
                 <template #default="scope">
-                  <el-button link type="primary" @click="editAssertions(scope.row)" size="small">
+                  <el-button link type="primary" :disabled="!access.can('api', selectedSuite?.project, 'edit')" @click="editAssertions(scope.row)" size="small">
                     {{ $t('apiTesting.automation.editAssertions') }}
                   </el-button>
-                  <el-button link type="danger" @click="removeRequest(scope.row)" size="small">
+                  <el-button link type="danger" :disabled="!access.can('api', selectedSuite?.project, 'edit')" @click="removeRequest(scope.row)" size="small">
                     {{ $t('apiTesting.automation.remove') }}
                   </el-button>
                 </template>
@@ -275,7 +275,7 @@
             :check-on-click-node="false"
             @check="onRequestCheck"
           >
-            <template #default="{ node, data }">
+            <template #default="{ data }">
               <div class="request-tree-node">
                 <el-icon v-if="data.type === 'collection'">
                   <Folder />
@@ -363,6 +363,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, reactive, onMounted, computed, nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'

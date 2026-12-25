@@ -1,3 +1,4 @@
+from apps.governance.access import scoped
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 import time
@@ -36,9 +37,17 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(f"调度模块: API测试 + UI自动化 + APP自动化 + 性能测试"))
         self.stdout.write(self.style.SUCCESS(f"{'='*60}"))
 
+        from apps.governance.archive import BATCH, retry_pending
+        next_retry = 0
         while True:
             # 每次循环前关闭旧连接，防止 MySQL 超时断开
             close_old_connections()
+            if time.monotonic() >= next_retry:
+                next_retry = time.monotonic() + 60
+                try:
+                    retry_pending(limit=BATCH)
+                except Exception as exc:
+                    self.stderr.write(f'独立审计存储补投失败 ({type(exc).__name__})')
             try:
                 # 统一使用本地时区，避免UTC导致调度延后8小时问题
                 now = timezone.localtime(timezone.now())
@@ -107,6 +116,9 @@ class Command(BaseCommand):
                         self.stdout.write(f"        - {task.name}: 未设置下次执行时间")
 
             for task in active_tasks:
+                if not scoped(active_tasks.filter(pk=task.pk), task.created_by, 'edit').exists():
+                    self.stderr.write(f'跳过无项目编辑权限的定时任务 {task.pk}')
+                    continue
                 if task.should_run_now():
                     self.stdout.write(f"  [API] 执行任务: {task.name}")
                     self.stdout.write(f"       类型: {task.get_task_type_display() if hasattr(task, 'get_task_type_display') else task.task_type}, 触发方式: {task.get_trigger_type_display() if hasattr(task, 'get_trigger_type_display') else task.trigger_type}")
@@ -160,6 +172,9 @@ class Command(BaseCommand):
                         self.stdout.write(f"        - {task.name}: 未设置下次执行时间")
 
             for task in active_tasks:
+                if not scoped(active_tasks.filter(pk=task.pk), task.created_by, 'edit').exists():
+                    self.stderr.write(f'跳过无项目编辑权限的定时任务 {task.pk}')
+                    continue
                 if task.should_run_now():
                     self.stdout.write(f"  [UI]  执行任务: {task.name}")
                     self.stdout.write(f"       类型: {task.get_task_type_display()}, 触发方式: {task.get_trigger_type_display()}")
@@ -341,7 +356,7 @@ class Command(BaseCommand):
 
                             # 获取测试用例
                             from apps.ui_automation.models import TestCase as UiTestCase
-                            test_cases_list = UiTestCase.objects.filter(id__in=task.test_cases)
+                            test_cases_list = UiTestCase.objects.filter(id__in=task.test_cases, project=task.project)
 
                             if not test_cases_list.exists():
                                 self.stdout.write(self.style.ERROR(f"    ✗ 任务 {task.name} 的测试用例不存在"))
@@ -545,6 +560,7 @@ class Command(BaseCommand):
     def schedule_app_tasks(self):
         """调度 APP 自动化模块的定时任务"""
         try:
+            from apps.app_automation.task_access import visible_tasks, valid_suite_cases
             from apps.app_automation.models import AppScheduledTask, AppTestExecution
 
             active_tasks = AppScheduledTask.objects.filter(status='ACTIVE')
@@ -564,21 +580,23 @@ class Command(BaseCommand):
                         self.stdout.write(f"        - {task.name}: 未设置下次执行时间")
 
             for task in active_tasks:
+                if not scoped(active_tasks.filter(pk=task.pk), task.created_by, 'edit').exists():
+                    self.stderr.write(f'跳过无项目编辑权限的定时任务 {task.pk}')
+                    continue
                 if task.should_run_now():
                     self.stdout.write(f"  [APP] 执行任务: {task.name}")
                     self.stdout.write(f"       类型: {task.get_task_type_display()}, 触发方式: {task.get_trigger_type_display()}")
                     try:
-                        # 更新统计
+                        if (not visible_tasks(task.created_by).filter(pk=task.pk).exists()
+                                or not valid_suite_cases(task.test_suite, task.created_by)):
+                            self.stderr.write(f'跳过超出项目权限的 APP 任务 {task.pk}')
+                            continue
+                        from apps.app_automation.device_access import target_device
+                        device = target_device(task.created_by, task.project_id, pk=task.device_id)
                         task.last_run_time = timezone.now()
                         task.total_runs += 1
                         task.next_run_time = task.calculate_next_run()
-                        task.save()
-
-                        device = task.device
-                        if not device:
-                            self.stdout.write(self.style.ERROR(f"    ✗ 任务 {task.name} 未配置设备"))
-                            continue
-
+                        task.save(update_fields=['last_run_time', 'total_runs', 'next_run_time'])
                         package_name = task.app_package.package_name if task.app_package else ''
 
                         if task.task_type == 'TEST_SUITE' and task.test_suite:
@@ -673,6 +691,9 @@ class Command(BaseCommand):
                         self.stdout.write(f"        - {task.name}: 未设置下次执行时间")
 
             for task in active_tasks:
+                if not scoped(active_tasks.filter(pk=task.pk), task.created_by, 'edit').exists():
+                    self.stderr.write(f'跳过无项目编辑权限的定时任务 {task.pk}')
+                    continue
                 if not task.should_run_now():
                     continue
 

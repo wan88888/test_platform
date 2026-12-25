@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+from apps.governance.access import as_ids, scoped
+from .task_access import case_elements, element_references, task_projects, valid_suite_cases
+from .utils.image_helpers import pending_upload, template_file
 from rest_framework import serializers
 from django.utils import timezone
 from .models import (
@@ -76,12 +79,25 @@ class AppTestConfigSerializer(serializers.ModelSerializer):
 
 class AppDeviceSerializer(serializers.ModelSerializer):
     """APP设备序列化器"""
+    project_name = serializers.CharField(source='project.name', read_only=True, default=None)
+    in_use = serializers.SerializerMethodField()
+
+    def get_in_use(self, obj):
+        return bool(obj.lease_id)
+
+    def validate(self, attrs):
+        if 'project' in self.initial_data or 'project_id' in self.initial_data:
+            raise serializers.ValidationError('请通过设备分配入口修改所属项目')
+        if self.instance and attrs.get('device_id', self.instance.device_id) != self.instance.device_id:
+            raise serializers.ValidationError('设备序列号不可变更')
+        return attrs
+
     locked_by_name = serializers.SerializerMethodField()
     
     class Meta:
         model = AppDevice
-        fields = '__all__'
-        read_only_fields = ('created_at', 'updated_at')
+        exclude = ('lease_id',)
+        read_only_fields = ('project', 'status', 'locked_by', 'locked_at', 'created_at', 'updated_at')
     
     def get_locked_by_name(self, obj):
         return obj.locked_by.username if obj.locked_by else None
@@ -96,7 +112,7 @@ class AppElementSerializer(serializers.ModelSerializer):
     class Meta:
         model = AppElement
         fields = '__all__'
-        read_only_fields = ('created_at', 'updated_at', 'usage_count', 'last_used_at')
+        read_only_fields = ('created_at', 'updated_at', 'usage_count', 'last_used_at', 'created_by')
     
     def get_created_by_name(self, obj):
         return obj.created_by.username if obj.created_by else None
@@ -112,7 +128,16 @@ class AppElementSerializer(serializers.ModelSerializer):
     
     def validate_config(self, value):
         """验证配置项"""
-        element_type = self.initial_data.get('element_type')
+        if not isinstance(value, dict):
+            raise serializers.ValidationError('元素配置应为对象')
+        element_type = self.initial_data.get('element_type', getattr(self.instance, 'element_type', None))
+        path = value.get('image_path')
+        if path:
+            template_file(path)
+            if not (self.instance and self.instance.config.get('image_path') == path):
+                if not pending_upload(self.context['request'], path) or AppElement.objects.filter(
+                        config__image_path=path).exists():
+                    raise serializers.ValidationError('请选择本次上传的图片')
         
         if element_type == 'image':
             if not value.get('image_path'):
@@ -123,7 +148,7 @@ class AppElementSerializer(serializers.ModelSerializer):
             if file_hash:
                 # 检查是否有其他元素使用相同哈希（排除自身）
                 instance_id = self.instance.id if self.instance else None
-                existing = AppElement.objects.filter(
+                existing = scoped(AppElement.objects.all(), self.context['request'].user).filter(
                     config__file_hash=file_hash
                 ).exclude(id=instance_id).first()
                 
@@ -161,7 +186,7 @@ class AppPackageSerializer(serializers.ModelSerializer):
     class Meta:
         model = AppPackage
         fields = '__all__'
-        read_only_fields = ('created_at', 'updated_at')
+        read_only_fields = ('created_at', 'updated_at', 'created_by')
     
     def get_created_by_name(self, obj):
         return obj.created_by.username if obj.created_by else None
@@ -175,14 +200,32 @@ class AppTestCaseSerializer(serializers.ModelSerializer):
     class Meta:
         model = AppTestCase
         fields = '__all__'
-        read_only_fields = ('created_at', 'updated_at')
+        read_only_fields = ('created_at', 'updated_at', 'created_by')
     
     def get_created_by_name(self, obj):
         return obj.created_by.username if obj.created_by else None
 
 
+    def validate(self, attrs):
+        refs = as_ids(list(element_references(attrs.get('ui_flow'))))
+        if refs:
+            project = attrs.get('project', getattr(self.instance, 'project', None))
+            creator = getattr(self.instance, 'created_by_id', self.context['request'].user.pk)
+            rows = case_elements(project.pk if project else None, creator)
+            if rows.filter(pk__in=refs).count() != len(refs):
+                raise serializers.ValidationError({'ui_flow': '元素不属于当前项目'})
+        return attrs
+
+
 class AppTestExecutionSerializer(serializers.ModelSerializer):
     """APP测试执行记录序列化器"""
+    def to_representation(self, instance):
+        from .device_access import valid_execution_device
+        data = super().to_representation(instance)
+        if not valid_execution_device(instance):
+            data.update(device=None, device_name='')
+        return data
+
     case_name = serializers.CharField(read_only=True)
     device_name = serializers.CharField(read_only=True)
     user_name = serializers.CharField(read_only=True)
@@ -359,8 +402,21 @@ class AppScheduledTaskSerializer(serializers.ModelSerializer):
             'created_at', 'updated_at',
         ]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if not instance.project_id or not instance.device_id or instance.device.project_id != instance.project_id:
+            data.update(device=None, device_name='')
+        return data
+
+    def get_fields(self):
+        from .device_access import inventory
+        fields = super().get_fields()
+        request = self.context.get('request')
+        fields['device'].queryset = inventory(request.user, 'run') if request else AppDevice.objects.none()
+        return fields
+
     def get_device_name(self, obj):
-        if obj.device:
+        if obj.device and obj.project_id and obj.device.project_id == obj.project_id:
             return obj.device.name or obj.device.device_id
         return ''
 
@@ -368,6 +424,32 @@ class AppScheduledTaskSerializer(serializers.ModelSerializer):
         return obj.get_notification_type_display() if obj.notification_type else '-'
 
     def validate(self, attrs):
+        user = self.context['request'].user
+        project = attrs.get('project', getattr(self.instance, 'project', None))
+        device = attrs.get('device', getattr(self.instance, 'device', None))
+        if not device:
+            if attrs.get('status') == 'ACTIVE':
+                raise serializers.ValidationError({'device': '请先绑定当前项目的设备'})
+            attrs['status'] = 'PAUSED'
+        if device and (not project or device.project_id != project.pk):
+            raise serializers.ValidationError({'device': '请选择当前项目的执行设备'})
+        projects = task_projects(user)
+        if project and not projects.filter(pk=project.pk).exists():
+            raise serializers.ValidationError({'project': '无权访问此项目'})
+        for field in ('test_case', 'test_suite'):
+            resource = attrs.get(field, getattr(self.instance, field, None))
+            if resource is None:
+                continue
+            if project:
+                allowed = resource.project_id == project.pk
+            elif resource.project_id:
+                allowed = False
+            else:
+                allowed = resource.created_by_id == user.pk
+            if not allowed:
+                raise serializers.ValidationError({field: '资源不在任务的项目范围内'})
+            if field == 'test_suite' and not valid_suite_cases(resource, user):
+                raise serializers.ValidationError({field: '套件包含其他项目的用例'})
         trigger_type = attrs.get('trigger_type')
         if trigger_type == 'CRON' and not attrs.get('cron_expression'):
             raise serializers.ValidationError('Cron表达式不能为空')
@@ -393,18 +475,22 @@ class AppScheduledTaskSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         validated_data['created_by'] = self.context['request'].user
         instance = super().create(validated_data)
-        instance.next_run_time = instance.calculate_next_run()
+        instance.next_run_time = instance.calculate_next_run() if instance.status == 'ACTIVE' else None
         instance.save(update_fields=['next_run_time'])
         return instance
 
     def update(self, instance, validated_data):
         instance = super().update(instance, validated_data)
-        instance.next_run_time = instance.calculate_next_run()
+        instance.next_run_time = instance.calculate_next_run() if instance.status == 'ACTIVE' else None
         instance.save(update_fields=['next_run_time'])
         return instance
 
 
 class AppNotificationLogSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        from apps.api_testing.redaction import redact
+        return redact(super().to_representation(instance))
+
     """APP通知日志序列化器"""
     recipient_names = serializers.SerializerMethodField()
     status_display = serializers.CharField(source='get_status_display', read_only=True)

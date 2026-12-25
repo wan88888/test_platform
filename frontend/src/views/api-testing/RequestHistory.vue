@@ -17,7 +17,7 @@
         >
           {{ $t('apiTesting.history.batchDelete') }}
         </el-button>
-        <el-button @click="clearHistory" type="danger" plain>
+        <el-button @click="clearHistory" :loading="clearing" :disabled="!canClear" type="danger" plain>
           {{ $t('apiTesting.history.clearHistory') }}
         </el-button>
       </div>
@@ -170,7 +170,7 @@ import { ref, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import api from '@/utils/api'
-import { deleteRequestHistory, batchDeleteRequestHistory } from '@/api/api-testing'
+import { deleteRequestHistory, batchDeleteRequestHistory, clearRequestHistory } from '@/api/api-testing'
 import dayjs from 'dayjs'
 import HistoryTable from './components/HistoryTable.vue'
 
@@ -187,10 +187,8 @@ const showDetailDialog = ref(false)
 const selectedHistory = ref(null)
 const detailTab = ref('request')
 const selectedIds = ref([])
-
-const currentHistory = computed(() => {
-  return activeTab.value === 'HTTP' ? httpHistory.value : websocketHistory.value
-})
+const clearing = ref(false)
+const canClear = ref(false)
 
 const responseBodyText = computed(() => {
   if (!selectedHistory.value?.response_data) return ''
@@ -251,6 +249,7 @@ const loadHistory = async () => {
     }
 
     const response = await api.get('/api-testing/histories/', { params })
+    canClear.value = response.data.can_clear === true
     const data = response.data.results || response.data
 
     if (activeTab.value === 'HTTP') {
@@ -292,7 +291,7 @@ const viewDetail = (history) => {
 
 const retryRequest = async (history) => {
   try {
-    const response = await api.post(`/api-testing/requests/${history.request.id}/execute/`, {
+    await api.post(`/api-testing/requests/${history.request.id}/execute/`, {
       environment_id: history.environment?.id
     })
     ElMessage.success(t('apiTesting.messages.success.requestRetried'))
@@ -305,6 +304,8 @@ const retryRequest = async (history) => {
 }
 
 const clearHistory = async () => {
+  if (clearing.value) return
+  clearing.value = true
   try {
     await ElMessageBox.confirm(
       t('apiTesting.history.confirmClearHistory'),
@@ -316,14 +317,20 @@ const clearHistory = async () => {
       }
     )
 
-    // 这里需要后端提供批量删除接口
-    // 目前先用批量删除当前页的方式模拟，或者需要后端增加清空接口
-    // 暂时提示未实现
-    ElMessage.warning(t('apiTesting.history.clearNotImplemented'))
+    const { data } = await clearRequestHistory()
+    selectedIds.value = []
+    currentPage.value = 1
+    showDetailDialog.value = false
+    selectedHistory.value = null
+    ElMessage.success(t('apiTesting.history.clearSuccess', { n: data.deleted_count }))
+    await loadHistory()
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
+      ElMessage.error(error.response?.data?.detail || t('apiTesting.history.clearFailed'))
       console.error(error)
     }
+  } finally {
+    clearing.value = false
   }
 }
 

@@ -94,12 +94,38 @@ def profile_view(request):
     serializer = UserSerializer(request.user)
     return Response(serializer.data)
 
-class UserListView(generics.ListCreateAPIView):
+class UserListView(generics.ListAPIView):
+    from rest_framework.filters import SearchFilter
+    filter_backends = [SearchFilter]
+    search_fields = ['username', 'first_name', 'last_name']
+
+    def get_serializer_class(self):
+        from .serializers import UserDirectorySerializer
+        return UserSerializer if self.request.user.is_superuser else UserDirectorySerializer
+
     queryset = User.objects.all().order_by('username')
     serializer_class = UserSerializer
     permission_classes = [permissions.IsAuthenticated]
 
 class UserDetailView(generics.RetrieveUpdateDestroyAPIView):
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if self.request.user.is_superuser:
+            return qs
+        return qs.filter(pk=self.request.user.pk)
+
+    def perform_update(self, serializer):
+        if self.request.user.is_superuser:
+            serializer.save()
+        else:
+            serializer.save(is_active=self.request.user.is_active)
+
+    def perform_destroy(self, instance):
+        from rest_framework.exceptions import PermissionDenied
+        if not self.request.user.is_superuser:
+            raise PermissionDenied()
+        instance.delete()
+
     queryset = User.objects.all().order_by('username')
     serializer_class = UserSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -180,6 +206,7 @@ def sms_login_view(request):
     if not user.is_active:
         return Response({'error': '用户已被禁用'}, status=status.HTTP_400_BAD_REQUEST)
 
+    login(request, user)
     # 生成 JWT
     refresh = RefreshToken.for_user(user)
     access_token = str(refresh.access_token)
@@ -232,6 +259,7 @@ def exchange_token_view(request):
         if not user.is_active:
             return Response({'error': '用户已被禁用'}, status=status.HTTP_400_BAD_REQUEST)
 
+        login(request, user)
         refresh = RefreshToken.for_user(user)
         return Response({
             'access': str(refresh.access_token),

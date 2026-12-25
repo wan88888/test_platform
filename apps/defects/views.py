@@ -1,3 +1,5 @@
+from apps.governance.access import allowed
+from apps.governance.policy import ProjectAccessMixin
 import csv
 import os
 from datetime import timedelta
@@ -38,7 +40,7 @@ class DefectPagination(PageNumberPagination):
     max_page_size = 100
 
 
-class DefectViewSet(viewsets.ModelViewSet):
+class DefectViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     attachment_max_size = 10 * 1024 * 1024
     allowed_attachment_extensions = {
         '.txt',
@@ -128,17 +130,11 @@ class DefectViewSet(viewsets.ModelViewSet):
             return DefectDetailSerializer
         return DefectListSerializer
 
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
         accessible_projects = self.get_user_accessible_projects(user)
-        # 可见范围：我能访问的项目内的缺陷 + 我个人参与的缺陷
-        # （作为提交人/处理人/验证人/修复人）。这样被指派给我但不在我项目里的缺陷也能看到与处理。
         queryset = Defect.objects.filter(
-            models.Q(project__in=accessible_projects)
-            | models.Q(reporter=user)
-            | models.Q(assignee=user)
-            | models.Q(verifier=user)
-            | models.Q(resolver=user)
+            project__in=accessible_projects
         ).select_related(
             'project',
             'version',
@@ -168,9 +164,7 @@ class DefectViewSet(viewsets.ModelViewSet):
         )
 
     def get_user_accessible_projects(self, user):
-        return Project.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        return allowed(user, 'projects')
 
     def apply_query_filters(self, queryset):
         params = self.request.query_params
@@ -209,10 +203,8 @@ class DefectViewSet(viewsets.ModelViewSet):
         return None
 
     def get_project_role(self, project, user):
-        if project.owner_id == user.id:
-            return 'owner'
-        member = ProjectMember.objects.filter(project=project, user=user).first()
-        return member.role if member else None
+        from apps.governance.access import role_map
+        return role_map('projects', user).get(project.id)
 
     def ensure_project_role(self, project, allowed_roles):
         role = self.get_project_role(project, self.request.user)
@@ -225,7 +217,7 @@ class DefectViewSet(viewsets.ModelViewSet):
         user = self.request.user
         if self.get_project_role(defect.project, user) in allowed_roles:
             return None
-        if self_roles:
+        if self_roles and self.get_project_role(defect.project, user) in ('tester', 'developer'):
             if 'assignee' in self_roles and defect.assignee_id == user.id:
                 return None
             if 'reporter' in self_roles and defect.reporter_id == user.id:

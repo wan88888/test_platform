@@ -34,7 +34,7 @@
               v-if="!scope.row.is_active"
               link
               type="success"
-              @click="$emit('activate', scope.row)"
+              :disabled="!!scope.row.project && !access.can('api', scope.row.project, 'manage')" @click="$emit('activate', scope.row)"
               size="small"
             >
               {{ $t('apiTesting.component.environmentTable.activate') }}
@@ -42,13 +42,13 @@
             <el-button link type="primary" @click="viewVariables(scope.row)" size="small">
               {{ $t('apiTesting.component.environmentTable.viewVariables') }}
             </el-button>
-            <el-button link type="primary" @click="$emit('edit', scope.row)" size="small">
+            <el-button link type="primary" :disabled="!!scope.row.project && !access.can('api', scope.row.project, 'manage')" @click="$emit('edit', scope.row)" size="small">
               {{ $t('apiTesting.component.environmentTable.edit') }}
             </el-button>
-            <el-button link type="primary" @click="$emit('duplicate', scope.row)" size="small">
+            <el-button link type="primary" :disabled="!!scope.row.project && !access.can('api', scope.row.project, 'manage')" @click="$emit('duplicate', scope.row)" size="small">
               {{ $t('apiTesting.component.environmentTable.copy') }}
             </el-button>
-            <el-button link type="danger" @click="$emit('delete', scope.row)" size="small">
+            <el-button link type="danger" :disabled="!!scope.row.project && !access.can('api', scope.row.project, 'manage')" @click="$emit('delete', scope.row)" size="small">
               {{ $t('apiTesting.component.environmentTable.delete') }}
             </el-button>
           </el-button-group>
@@ -95,7 +95,7 @@
 
       <template #footer>
         <el-button @click="showViewDialog = false">{{ $t('apiTesting.component.environmentTable.close') }}</el-button>
-        <el-button type="primary" @click="$emit('edit', viewingEnvironment)">
+        <el-button type="primary" :disabled="!!viewingEnvironment?.project && !access.can('api', viewingEnvironment?.project, 'manage')" @click="$emit('edit', viewingEnvironment)">
           {{ $t('apiTesting.component.environmentTable.editEnvironment') }}
         </el-button>
       </template>
@@ -104,6 +104,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref } from 'vue'
 import dayjs from 'dayjs'
 

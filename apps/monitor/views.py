@@ -41,6 +41,8 @@ class MonitorTargetViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = super().get_queryset()
+        if not self.request.user.is_superuser:
+            qs = qs.filter(created_by=self.request.user)
         # 性能优化：消除 N+1 查询（created_by FK + channels M2M）
         qs = qs.select_related('created_by').prefetch_related(
             'primary_channels', 'secondary_channels')
@@ -103,6 +105,10 @@ class MonitorTargetViewSet(viewsets.ModelViewSet):
 
 
 class NotificationChannelViewSet(viewsets.ModelViewSet):
+    def get_queryset(self):
+        qs = super().get_queryset()
+        return qs if self.request.user.is_superuser else qs.filter(created_by=self.request.user)
+
     queryset = NotificationChannel.objects.all()
     serializer_class = NotificationChannelSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -123,7 +129,7 @@ class NotificationChannelViewSet(viewsets.ModelViewSet):
         return Response({'success': ok, 'detail': msg})
 
 
-class MonitorCheckLogViewSet(viewsets.ModelViewSet):
+class MonitorCheckLogViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = MonitorCheckLog.objects.all().order_by('-checked_at')
     serializer_class = MonitorCheckLogSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -131,6 +137,8 @@ class MonitorCheckLogViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = super().get_queryset()
+        if not self.request.user.is_superuser:
+            qs = qs.filter(target__created_by=self.request.user)
         target = self.request.query_params.get('target')
         status = self.request.query_params.get('status')
         start = self.request.query_params.get('start_time')
@@ -148,7 +156,7 @@ class MonitorCheckLogViewSet(viewsets.ModelViewSet):
         return qs
 
 
-class AlertEventViewSet(viewsets.ModelViewSet):
+class AlertEventViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = AlertEvent.objects.all()
     serializer_class = AlertEventSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -156,6 +164,8 @@ class AlertEventViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = super().get_queryset()
+        if not self.request.user.is_superuser:
+            qs = qs.filter(target__created_by=self.request.user)
         status = self.request.query_params.get('status')
         target = self.request.query_params.get('target')
         start = self.request.query_params.get('start_time')
@@ -212,7 +222,9 @@ class DashboardViewSet(viewsets.ViewSet):
         now = timezone.now()
 
         # 1) 概览：基于目标当前 status（冗余字段，看板直读）
-        targets = MonitorTarget.objects
+        targets = MonitorTarget.objects.all()
+        if not request.user.is_superuser:
+            targets = targets.filter(created_by=request.user)
         total = targets.count()
         by_status = dict(
             targets.values_list('status').order_by('status')
@@ -225,7 +237,7 @@ class DashboardViewSet(viewsets.ViewSet):
         disabled = total - enabled
         checked = up + down
         availability = round(up / checked * 100, 1) if checked else None
-        active_alerts = AlertEvent.objects.filter(
+        active_alerts = AlertEvent.objects.filter(target__in=targets,
             status__in=[AlertStatus.FIRING, AlertStatus.ACKED]
         ).count()
 
@@ -249,7 +261,7 @@ class DashboardViewSet(viewsets.ViewSet):
         #    槽起点按本地时区对齐整点（分桶与标签同基准），ts 输出带 +08:00 偏移，避免前端显示 UTC 小时。
         start = timezone.localtime(now).replace(minute=0, second=0, microsecond=0) - timedelta(hours=23)
         buckets = {}
-        for log in (MonitorCheckLog.objects
+        for log in (MonitorCheckLog.objects.filter(target__in=targets)
                     .filter(checked_at__gte=start)
                     .only('status', 'checked_at')):
             idx = int((log.checked_at - start).total_seconds() // 3600)
@@ -272,7 +284,7 @@ class DashboardViewSet(viewsets.ViewSet):
 
         # 4) 最近失败（最新 10 条 DOWN 记录，带目标信息）
         recent_failures = []
-        for log in (MonitorCheckLog.objects
+        for log in (MonitorCheckLog.objects.filter(target__in=targets)
                     .filter(status=TargetStatus.DOWN)
                     .select_related('target')
                     .order_by('-checked_at')[:10]):

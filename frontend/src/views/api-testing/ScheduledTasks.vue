@@ -86,7 +86,7 @@
         </el-table-column>
         <el-table-column :label="$t('apiTesting.common.operation')" width="200" fixed="right">
           <template #default="scope">
-            <el-button size="small" @click="runTaskNow(scope.row)" :loading="scope.row.running">
+            <el-button size="small" :disabled="!!scope.row.project && !access.can('api', scope.row.project, 'run')" @click="runTaskNow(scope.row)" :loading="scope.row.running">
               {{ $t('apiTesting.scheduledTask.runNow') }}
             </el-button>
             <el-dropdown @command="(command) => handleTaskAction(command, scope.row)">
@@ -95,11 +95,11 @@
               </el-button>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item command="edit">{{ $t('apiTesting.common.edit') }}</el-dropdown-item>
-                  <el-dropdown-item command="pause" v-if="scope.row.status === 'ACTIVE'">{{ $t('apiTesting.scheduledTask.pause') }}</el-dropdown-item>
-                  <el-dropdown-item command="activate" v-if="scope.row.status === 'PAUSED'">{{ $t('apiTesting.scheduledTask.activate') }}</el-dropdown-item>
+                  <el-dropdown-item :disabled="!!scope.row.project && !access.can('api', scope.row.project)" command="edit">{{ $t('apiTesting.common.edit') }}</el-dropdown-item>
+                  <el-dropdown-item :disabled="!!scope.row.project && !access.can('api', scope.row.project)" command="pause" v-if="scope.row.status === 'ACTIVE'">{{ $t('apiTesting.scheduledTask.pause') }}</el-dropdown-item>
+                  <el-dropdown-item :disabled="!!scope.row.project && !access.can('api', scope.row.project)" command="activate" v-if="scope.row.status === 'PAUSED'">{{ $t('apiTesting.scheduledTask.activate') }}</el-dropdown-item>
                   <el-dropdown-item command="logs">{{ $t('apiTesting.scheduledTask.executionLogs') }}</el-dropdown-item>
-                  <el-dropdown-item command="delete" divided>{{ $t('apiTesting.common.delete') }}</el-dropdown-item>
+                  <el-dropdown-item :disabled="!!scope.row.project && !access.can('api', scope.row.project)" command="delete" divided>{{ $t('apiTesting.common.delete') }}</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
@@ -293,6 +293,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, reactive, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'

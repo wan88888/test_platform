@@ -98,15 +98,15 @@
       </el-table-column>
       <el-table-column :label="$t('appAutomation.common.operation')" width="200" fixed="right">
         <template #default="{ row }">
-          <el-button size="small" @click="runNow(row)" :loading="row._running">{{ $t('appAutomation.common.execute') }}</el-button>
+          <el-button size="small" :disabled="!(!row.project || access.can('app', row.project, 'run'))" @click="runNow(row)" :loading="row._running">{{ $t('appAutomation.common.execute') }}</el-button>
           <el-dropdown @command="cmd => handleAction(cmd, row)">
             <el-button size="small">{{ $t('appAutomation.scheduledTask.more') }}<el-icon><ArrowDown /></el-icon></el-button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item command="edit">{{ $t('appAutomation.common.edit') }}</el-dropdown-item>
-                <el-dropdown-item command="pause" v-if="row.status === 'ACTIVE'">{{ $t('appAutomation.scheduledTask.actions.pause') }}</el-dropdown-item>
-                <el-dropdown-item command="resume" v-if="row.status === 'PAUSED'">{{ $t('appAutomation.scheduledTask.actions.resume') }}</el-dropdown-item>
-                <el-dropdown-item command="delete" divided>{{ $t('appAutomation.common.delete') }}</el-dropdown-item>
+                <el-dropdown-item :disabled="!!row.project && !access.can('app', row.project)" command="edit">{{ $t('appAutomation.common.edit') }}</el-dropdown-item>
+                <el-dropdown-item :disabled="!!row.project && !access.can('app', row.project)" command="pause" v-if="row.status === 'ACTIVE'">{{ $t('appAutomation.scheduledTask.actions.pause') }}</el-dropdown-item>
+                <el-dropdown-item :disabled="!!row.project && !access.can('app', row.project)" command="resume" v-if="row.status === 'PAUSED'">{{ $t('appAutomation.scheduledTask.actions.resume') }}</el-dropdown-item>
+                <el-dropdown-item :disabled="!!row.project && !access.can('app', row.project)" command="delete" divided>{{ $t('appAutomation.common.delete') }}</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
@@ -134,7 +134,7 @@
           <el-input v-model="form.name" :placeholder="$t('appAutomation.scheduledTask.rules.nameRequired')" />
         </el-form-item>
         <el-form-item :label="$t('appAutomation.scheduledTask.relatedProject')">
-          <el-select v-model="form.project" :placeholder="$t('appAutomation.common.selectProject')" clearable filterable style="width:100%">
+          <el-select v-model="form.project" @change="form.device = form.test_case = form.test_suite = ''" :placeholder="$t('appAutomation.common.selectProject')" clearable filterable style="width:100%">
             <el-option v-for="p in projectList" :key="p.id" :label="p.name" :value="p.id" />
           </el-select>
         </el-form-item>
@@ -151,19 +151,19 @@
 
         <el-form-item v-if="form.task_type === 'TEST_SUITE'" :label="$t('appAutomation.scheduledTask.testSuite')" required>
           <el-select v-model="form.test_suite" :placeholder="$t('appAutomation.scheduledTask.selectSuite')" filterable>
-            <el-option v-for="s in suites" :key="s.id" :label="s.name" :value="s.id" />
+            <el-option v-for="s in suites.filter(item => item.project === form.project)" :key="s.id" :label="s.name" :value="s.id" />
           </el-select>
         </el-form-item>
 
         <el-form-item v-if="form.task_type === 'TEST_CASE'" :label="$t('appAutomation.scheduledTask.testCase')" required>
           <el-select v-model="form.test_case" :placeholder="$t('appAutomation.scheduledTask.selectTestCase')" filterable>
-            <el-option v-for="tc in testCases" :key="tc.id" :label="tc.name" :value="tc.id" />
+            <el-option v-for="tc in testCases.filter(item => item.project === form.project)" :key="tc.id" :label="tc.name" :value="tc.id" />
           </el-select>
         </el-form-item>
 
         <el-form-item :label="$t('appAutomation.scheduledTask.executionDevice')" required>
           <el-select v-model="form.device" :placeholder="$t('appAutomation.scheduledTask.selectDevice')" filterable>
-            <el-option v-for="d in devices" :key="d.id" :label="d.name || d.device_id" :value="d.id" />
+            <el-option v-for="d in devices.filter(item => item.project && item.project === form.project && access.can('app', item.project, 'run'))" :key="d.id" :label="d.name || d.device_id" :value="d.id" />
           </el-select>
         </el-form-item>
 
@@ -247,6 +247,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -261,7 +263,7 @@ import {
   runAppScheduledTask,
   getTestSuiteList,
   getTestCaseList,
-  getDeviceList,
+  getDevicePool,
   getPackageList,
   getAppProjects,
 } from '@/api/app-automation.js'
@@ -317,12 +319,12 @@ const loadOptions = async () => {
     const [s, tc, d, p] = await Promise.all([
       getTestSuiteList({ page_size: 200 }),
       getTestCaseList({ page_size: 500 }),
-      getDeviceList({ page_size: 100 }),
+      getDevicePool(),
       getPackageList({ page_size: 100 }),
     ])
     suites.value = s.data.results || s.data || []
     testCases.value = tc.data.results || tc.data || []
-    devices.value = d.data.results || d.data || []
+    devices.value = d
     packages.value = p.data.results || p.data || []
   } catch (e) { console.error('加载选项失败', e) }
 }
@@ -392,7 +394,7 @@ const handleAction = (cmd, task) => {
 const editTask = (task) => {
   editingTask.value = task
   Object.assign(form, {
-    name: task.name, description: task.description || '',
+    project: task.project, name: task.name, description: task.description || '',
     task_type: task.task_type, trigger_type: task.trigger_type,
     cron_expression: task.cron_expression || '0 0 * * *',
     interval_seconds: task.interval_seconds || 3600,

@@ -65,8 +65,8 @@
         <el-table-column :label="$t('appAutomation.common.operation')" min-width="150">
           <template #default="{ row }">
             <el-button type="primary" link size="small" @click="viewDetail(row)">{{ $t('appAutomation.common.details') }}</el-button>
-            <el-button type="warning" link size="small" @click="openEditDialog(row)">{{ $t('appAutomation.common.edit') }}</el-button>
-            <el-button type="danger" link size="small" @click="handleDelete(row)">{{ $t('appAutomation.common.delete') }}</el-button>
+            <el-button type="warning" link size="small" :disabled="!access.can('app', row, 'manage')" @click="openEditDialog(row)">{{ $t('appAutomation.common.edit') }}</el-button>
+            <el-button type="danger" link size="small" :disabled="!access.can('app', row, 'manage')" @click="handleDelete(row)">{{ $t('appAutomation.common.delete') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -140,6 +140,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search } from '@element-plus/icons-vue'

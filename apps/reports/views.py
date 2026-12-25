@@ -1,74 +1,88 @@
+from rest_framework import serializers
+from apps.governance.access import allowed
+from apps.governance.policy import ProjectAccessMixin
 from rest_framework import viewsets, permissions
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.db.models import Count, Q, Sum, F, Avg
 from django.db.models.functions import TruncDate, Length
 from django.utils import timezone
+from collections import defaultdict
 from datetime import timedelta, datetime
 from .models import TestReport, ReportTemplate
+from apps.projects.models import Project
 from apps.executions.models import TestPlan, TestRun, TestRunCase
 from apps.testcases.models import TestCase
 from apps.requirement_analysis.models import RequirementAnalysis, GeneratedTestCase, BusinessRequirement
 
-class TestReportViewSet(viewsets.ModelViewSet):
+class TestReportSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = TestReport
+        fields = '__all__'
+        read_only_fields = ['generated_by']
+
+
+class TestReportViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """测试报告视图集"""
     queryset = TestReport.objects.all()
+    serializer_class = TestReportSerializer
+
+    def perform_create(self, serializer):
+        serializer.save(generated_by=self.request.user)
+
     permission_classes = [permissions.IsAuthenticated]
     
+    def scoped_projects(self):
+        user = self.request.user
+        projects = allowed(user, 'projects')
+        project_id = self.request.query_params.get('project')
+        if project_id:
+            if not project_id.isascii() or not project_id.isdecimal() or len(project_id) > 19:
+                return projects.none()
+            projects = projects.filter(pk=project_id)
+        return projects
+
+    def base_queryset(self):
+        return TestReport.objects.filter(project__in=self.scoped_projects())
+
+    def scoped_run_cases(self):
+        projects = self.scoped_projects()
+        return TestRunCase.objects.filter(test_run__project__in=projects, testcase__project__in=projects)
+
     @action(detail=False, methods=['get'])
     def dashboard(self, request):
         """获取概览数据"""
-        project_id = request.query_params.get('project')
-        
-        # 基础查询集
-        plans_qs = TestPlan.objects.filter(is_active=True)
-        cases_qs = TestCase.objects.all()
-        
-        if project_id:
-            plans_qs = plans_qs.filter(projects__id=project_id)
-            cases_qs = cases_qs.filter(project_id=project_id)
-            
+        projects = self.scoped_projects()
+        plans_qs = TestPlan.objects.filter(is_active=True, projects__in=projects).distinct()
+        cases_qs = TestCase.objects.filter(project__in=projects)
+        all_runs = TestRun.objects.filter(test_plan__in=plans_qs, project__in=projects)
+
         # 统计数据
         total_plans = plans_qs.count()
         total_cases = cases_qs.count()
         
-        # 计算测试计划总进度
-        # 遍历所有活跃计划，计算其下所有TestRun的进度平均值
-        total_progress = 0
-        plan_count_for_progress = 0
-        
-        for plan in plans_qs:
-            runs = plan.test_runs.all()
-            if runs.exists():
-                # 计算该计划下所有Run的平均进度
-                run_progresses = [run.progress_stats['progress'] for run in runs]
-                plan_progress = sum(run_progresses) / len(run_progresses)
-                total_progress += plan_progress
-                plan_count_for_progress += 1
-        
-        avg_plan_progress = round(total_progress / plan_count_for_progress, 1) if plan_count_for_progress > 0 else 0
-        
-        # 计算整体通过率
-        recent_runs = TestRun.objects.filter(test_plan__in=plans_qs).order_by('-created_at')[:10]
-        total_executed = 0
-        total_passed = 0
-        
-        for run in recent_runs:
-            stats = run.progress_stats
-            total_executed += stats['tested']
-            total_passed += stats['passed']
-            
-        pass_rate = round((total_passed / total_executed * 100), 1) if total_executed > 0 else 0
-        
-        # 统计缺陷总数 (基于 TestRunCase 的 defects 字段)
-        all_runs = TestRun.objects.filter(test_plan__in=plans_qs)
-        defects_count = 0
-        for run in all_runs:
-            run_cases_with_defects = run.run_cases.exclude(defects=[])
-            for rc in run_cases_with_defects:
-                if isinstance(rc.defects, list):
-                    defects_count += len(rc.defects)
-        
+        # Scope both sides: a plan can span projects, and old runs can contain foreign cases.
+        visible_cases = Q(run_cases__testcase__project__in=projects)
+        tested = visible_cases & Q(run_cases__status__in=['passed', 'failed', 'blocked', 'retest'])
+        run_stats = all_runs.annotate(
+            total=Count('run_cases', filter=visible_cases),
+            tested=Count('run_cases', filter=tested),
+            passed=Count('run_cases', filter=visible_cases & Q(run_cases__status='passed')),
+        ).order_by('-created_at').values('test_plan_id', 'total', 'tested', 'passed')
+
+        progress = defaultdict(list)
+        total_executed = total_passed = 0
+        for index, run in enumerate(run_stats):
+            percent = round(100 * run['tested'] / run['total'], 1) if run['total'] else 0
+            progress[run['test_plan_id']].append(percent)
+            if index < 10:
+                total_executed += run['tested']
+                total_passed += run['passed']
+        avg_plan_progress = round(sum(sum(v) / len(v) for v in progress.values()) / len(progress), 1) if progress else 0
+        pass_rate = round(total_passed * 100 / total_executed, 1) if total_executed else 0
+        defects = self.scoped_run_cases().filter(test_run__in=all_runs).values_list('defects', flat=True)
+        defects_count = sum(len(items) for items in defects if isinstance(items, list))
+
         return Response({
             'active_plans': total_plans,
             'plan_progress': avg_plan_progress,
@@ -80,16 +94,12 @@ class TestReportViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def status_distribution(self, request):
         """获取执行状态分布"""
-        project_id = request.query_params.get('project')
         version_id = request.query_params.get('version')
         
-        runs_qs = TestRun.objects.all()
-        if project_id:
-            runs_qs = runs_qs.filter(project_id=project_id)
+        cases = self.scoped_run_cases()
         if version_id:
-            runs_qs = runs_qs.filter(version_id=version_id)
-            
-        distribution = TestRunCase.objects.filter(test_run__in=runs_qs).values('status').annotate(
+            cases = cases.filter(test_run__version_id=version_id)
+        distribution = cases.values('status').annotate(
             count=Count('id')
         )
         
@@ -103,12 +113,8 @@ class TestReportViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def defect_distribution(self, request):
         """获取缺陷分布 (按优先级)"""
-        project_id = request.query_params.get('project')
-        qs = TestRunCase.objects.filter(status='failed')
-        
-        if project_id:
-            qs = qs.filter(test_run__project_id=project_id)
-            
+        qs = self.scoped_run_cases().filter(status='failed')
+
         distribution = qs.values('priority').annotate(count=Count('id'))
         
         # 映射优先级显示
@@ -125,11 +131,8 @@ class TestReportViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def failed_cases_top(self, request):
         """获取失败用例TOP榜"""
-        project_id = request.query_params.get('project')
         
-        qs = TestRunCase.objects.filter(status='failed')
-        if project_id:
-            qs = qs.filter(test_run__project_id=project_id)
+        qs = self.scoped_run_cases().filter(status='failed')
             
         # 按 testcase 分组统计失败次数
         top_failed = qs.values(
@@ -143,7 +146,6 @@ class TestReportViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def execution_trend(self, request):
         """获取每日执行趋势"""
-        project_id = request.query_params.get('project')
         days = int(request.query_params.get('days', 7))
         
         # 获取当前时区的今天开始时间
@@ -158,14 +160,11 @@ class TestReportViewSet(viewsets.ModelViewSet):
         start_datetime = datetime.combine(start_date, datetime.min.time())
         start_datetime = timezone.make_aware(start_datetime, current_tz)
         
-        qs = TestRunCase.objects.filter(
+        qs = self.scoped_run_cases().filter(
             executed_at__gte=start_datetime,
             status__in=['passed', 'failed', 'blocked', 'retest']
         )
-        
-        if project_id:
-            qs = qs.filter(test_run__project_id=project_id)
-            
+
         # 由于数据库聚合(TruncDate)在某些环境下返回None，改为Python内存聚合
         # 获取所有符合条件的记录的执行时间
         executions = qs.values_list('executed_at', flat=True)
@@ -195,17 +194,12 @@ class TestReportViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def ai_efficiency(self, request):
         """获取AI效能分析"""
-        project_id = request.query_params.get('project')
         
-        cases_qs = TestCase.objects.all()
-        generated_qs = GeneratedTestCase.objects.all()
-        requirements_qs = BusinessRequirement.objects.all()
-        
-        if project_id:
-            cases_qs = cases_qs.filter(project_id=project_id)
-            generated_qs = generated_qs.filter(requirement__analysis__document__project_id=project_id)
-            requirements_qs = requirements_qs.filter(analysis__document__project_id=project_id)
-            
+        projects = self.scoped_projects()
+        cases_qs = TestCase.objects.filter(project__in=projects)
+        requirements_qs = BusinessRequirement.objects.filter(analysis__document__project__in=projects)
+        generated_qs = GeneratedTestCase.objects.filter(requirement__in=requirements_qs)
+
         # 1. AI生成 vs 人工创建
         ai_count = generated_qs.count()
         adopted_ai_count = generated_qs.filter(status='adopted').count()
@@ -236,16 +230,12 @@ class TestReportViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def team_workload(self, request):
         """获取团队工作量"""
-        project_id = request.query_params.get('project')
         
-        qs = TestRunCase.objects.filter(
+        qs = self.scoped_run_cases().filter(
             status__in=['passed', 'failed', 'blocked', 'retest'],
             executed_by__isnull=False
         )
-        
-        if project_id:
-            qs = qs.filter(test_run__project_id=project_id)
-            
+
         # 统计执行数量
         execution_stats = qs.values(
             'executed_by__username'

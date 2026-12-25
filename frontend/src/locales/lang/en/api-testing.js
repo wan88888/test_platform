@@ -479,8 +479,9 @@ export default {
     retryRequest: 'Retry',
     confirmDelete: 'Are you sure to delete this request history?',
     confirmBatchDelete: 'Are you sure to delete {n} selected records?',
-    confirmClearHistory: 'Are you sure to clear all request history? This action cannot be undone.',
-    clearNotImplemented: 'Clear function is not implemented yet, please use batch delete',
+    confirmClearHistory: 'Clear HTTP and WebSocket history in all projects you own or manage? This cannot be undone.',
+    clearSuccess: 'Cleared {n} records in your projects',
+    clearFailed: 'Failed to clear request history',
     error: 'Error'
   },
 

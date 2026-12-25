@@ -19,7 +19,7 @@
         <el-row :gutter="16">
           <el-col :span="5">
             <el-form-item :label="$t('appAutomation.suite.relatedProject')">
-              <el-select v-model="projectFilter" :placeholder="$t('appAutomation.suite.allProjects')" clearable filterable style="width:100%" @change="loadSuites">
+              <el-select v-model="projectFilter" :placeholder="$t('appAutomation.suite.allProjects')" clearable filterable style="width:100%" @change="runConfig.deviceId = null; loadSuites()">
                 <el-option v-for="p in projectList" :key="p.id" :label="p.name" :value="p.id" />
               </el-select>
             </el-form-item>
@@ -34,11 +34,11 @@
                 :loading="devicesLoading"
               >
                 <el-option
-                  v-for="device in availableDevices"
+                  v-for="device in availableDevices.filter(d => d.project && (!projectFilter || d.project === projectFilter) && access.can('app', d.project, 'run'))"
                   :key="device.id"
-                  :label="`${device.name || device.device_id} (${device.device_id})`"
+                  :label="`${device.project_name} · ${device.name || device.device_id} (${device.device_id})`"
                   :value="device.device_id"
-                  :disabled="device.status !== 'available' && device.status !== 'online'"
+                  :disabled="device.in_use || (!['available', 'online'].includes(device.status) && !(device.status === 'locked' && device.locked_by === currentUser.user?.id))"
                 />
               </el-select>
             </el-form-item>
@@ -89,7 +89,7 @@
     >
       <el-table-column prop="name" :label="$t('appAutomation.suite.suiteName')" min-width="180">
         <template #default="{ row }">
-          <el-link type="primary" @click="showEditDialog(row)">{{ row.name }}</el-link>
+          <el-link type="primary" :disabled="!(!row.project || access.can('app', row.project, 'edit'))" @click="showEditDialog(row)">{{ row.name }}</el-link>
         </template>
       </el-table-column>
       <el-table-column prop="description" :label="$t('appAutomation.common.description')" min-width="200">
@@ -130,16 +130,16 @@
       </el-table-column>
       <el-table-column :label="$t('appAutomation.common.operation')" width="220" fixed="right">
         <template #default="{ row }">
-          <el-button link type="success" size="small" @click="runSuite(row)">
+          <el-button link type="success" size="small" :disabled="!row.project || !access.can('app', row.project, 'run')" @click="runSuite(row)">
             {{ $t('appAutomation.common.execute') }}
           </el-button>
-          <el-button link type="primary" size="small" @click="showEditDialog(row)">
+          <el-button link type="primary" size="small" :disabled="!(!row.project || access.can('app', row.project, 'edit'))" @click="showEditDialog(row)">
             {{ $t('appAutomation.common.edit') }}
           </el-button>
           <el-button link type="warning" size="small" @click="showSuiteExecutions(row)">
             {{ $t('appAutomation.suite.history') }}
           </el-button>
-          <el-button link type="danger" size="small" @click="deleteSuite(row)">
+          <el-button link type="danger" size="small" :disabled="!(!row.project || access.can('app', row.project, 'edit'))" @click="deleteSuite(row)">
             {{ $t('appAutomation.common.delete') }}
           </el-button>
         </template>
@@ -283,6 +283,10 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+import { useUserStore } from '@/stores/user'
+const currentUser = useUserStore()
+const access = useAccess()
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -300,11 +304,11 @@ import {
   runTestSuite,
   getTestSuiteExecutions,
   getTestCaseList,
-  getDeviceList,
+  getDevicePool,
   getPackageList,
   getAppProjects,
 } from '@/api/app-automation'
-import { getExecutionStatusType, getExecutionStatusText, getDisplayStatus, formatDateTime } from '@/utils/app-automation-helpers'
+import { getDisplayStatus, formatDateTime } from '@/utils/app-automation-helpers'
 
 const { t } = useI18n()
 
@@ -376,13 +380,7 @@ const loadSuites = async () => {
 const loadDevices = async () => {
   devicesLoading.value = true
   try {
-    const res = await getDeviceList({ page_size: 100 })
-    const data = res.data
-    if (data.success !== undefined) {
-      availableDevices.value = data.data?.results || data.data || []
-    } else {
-      availableDevices.value = data.results || data || []
-    }
+    availableDevices.value = await getDevicePool()
   } catch (error) {
     console.error('加载设备失败:', error)
     availableDevices.value = []
@@ -564,6 +562,9 @@ const filterAvailableCases = () => {
 
 // ===== 执行套件 =====
 const runSuite = async (suite) => {
+  if (runConfig.value.deviceId && !availableDevices.value.some(d => d.device_id === runConfig.value.deviceId && d.project === suite.project)) {
+    return ElMessage.warning('请选择同一项目的设备')
+  }
   if (!runConfig.value.deviceId) {
     ElMessage.warning(t('appAutomation.suite.messages.selectDeviceFirst'))
     return

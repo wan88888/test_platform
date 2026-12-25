@@ -2,6 +2,8 @@
 """
 UI Flow 执行器 - 将 UI Flow JSON 转换为 Airtest 动作并执行
 """
+from apps.app_automation.task_access import case_elements
+from apps.app_automation.utils.image_helpers import template_file
 import os
 import time
 import logging
@@ -44,7 +46,7 @@ logger = logging.getLogger(__name__)
 class UiFlowRunner:
     """将 ui_flow 转换为 Airtest 动作并执行"""
     
-    def __init__(self, image_base_dir: Optional[str] = None, username: Optional[str] = None):
+    def __init__(self, image_base_dir: Optional[str] = None, username: Optional[str] = None, *, test_case=None):
         """
         初始化 UiFlowRunner
         
@@ -52,6 +54,7 @@ class UiFlowRunner:
             image_base_dir: 图片元素基础目录
             username: 执行用户名，用于截图目录分组
         """
+        self.test_case = test_case
         if image_base_dir:
             self.image_base_dir = image_base_dir
         else:
@@ -464,7 +467,12 @@ class UiFlowRunner:
                 return None
             
             image_scope = step.get('image_scope', 'common')
-            image_path = os.path.join(self.image_base_dir, image_scope, selector)
+            relative = f'{image_scope}/{selector}'
+            case = self.test_case
+            if not case or not case_elements(case.project_id, case.created_by_id).filter(
+                    config__image_path=relative, element_type='image').exists():
+                return None
+            image_path = str(template_file(relative))
             
             if not os.path.isfile(image_path):
                 logger.warning(f"图片文件不存在: {image_path}")
@@ -503,9 +511,10 @@ class UiFlowRunner:
     def _resolve_element_by_id(self, element_id: int) -> Any:
         """从数据库加载元素"""
         try:
-            from apps.app_automation.models import AppElement
-            
-            element = AppElement.objects.filter(id=element_id, is_active=True).first()
+            case = self.test_case
+            if not case:
+                return None
+            element = case_elements(case.project_id, case.created_by_id).filter(id=element_id).first()
             if not element:
                 logger.warning(f"未找到元素: element_id={element_id}")
                 return None
@@ -520,7 +529,7 @@ class UiFlowRunner:
                     logger.warning(f"元素 {element_id} 的 image_path 为空")
                     return None
                 
-                image_path = os.path.join(self.image_base_dir, image_rel_path)
+                image_path = str(template_file(image_rel_path))
                 
                 if not os.path.isfile(image_path):
                     logger.warning(f"图片文件不存在: {image_path}")

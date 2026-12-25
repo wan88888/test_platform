@@ -1,3 +1,5 @@
+from apps.governance.access import allowed
+from apps.governance.policy import ProjectAccessMixin
 import asyncio
 import logging
 import re
@@ -9,7 +11,17 @@ from django.conf import settings  # Added import
 from rest_framework.decorators import action, permission_classes
 from rest_framework.response import Response
 from rest_framework.renderers import BaseRenderer
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import IsAuthenticated
+from apps.governance.policy import AdminWrite
+from apps.governance.access import require, as_ids
+
+
+class PrivateStream(IsAuthenticated):
+    def has_permission(self, request, view):
+        if not super().has_permission(request, view):
+            from rest_framework.exceptions import NotFound
+            raise NotFound()
+        return True
 
 
 class PassThroughRenderer(BaseRenderer):
@@ -49,7 +61,7 @@ from .services import RequirementAnalysisService, DocumentProcessor
 logger = logging.getLogger(__name__)
 
 
-class RequirementDocumentViewSet(viewsets.ModelViewSet):
+class RequirementDocumentViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """需求文档视图集"""
     queryset = RequirementDocument.objects.all()
     serializer_class = RequirementDocumentSerializer
@@ -185,7 +197,7 @@ class RequirementDocumentViewSet(viewsets.ModelViewSet):
             )
 
 
-class RequirementAnalysisViewSet(viewsets.ReadOnlyModelViewSet):
+class RequirementAnalysisViewSet(ProjectAccessMixin, viewsets.ReadOnlyModelViewSet):
     """需求分析视图集"""
     queryset = RequirementAnalysis.objects.all()
     serializer_class = RequirementAnalysisSerializer
@@ -199,13 +211,13 @@ class RequirementAnalysisViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(serializer.data)
 
 
-class BusinessRequirementViewSet(viewsets.ReadOnlyModelViewSet):
+class BusinessRequirementViewSet(ProjectAccessMixin, viewsets.ReadOnlyModelViewSet):
     """业务需求视图集"""
     queryset = BusinessRequirement.objects.all()
     serializer_class = BusinessRequirementSerializer
 
-    def get_queryset(self):
-        queryset = super().get_queryset()
+    def base_queryset(self):
+        queryset = super().base_queryset()
         analysis_id = self.request.query_params.get('analysis_id')
         if analysis_id:
             queryset = queryset.filter(analysis_id=analysis_id)
@@ -448,15 +460,15 @@ class TestCaseGenerationTaskPagination(PageNumberPagination):
     max_page_size = 100
 
 
-class GeneratedTestCaseViewSet(viewsets.ModelViewSet):
+class GeneratedTestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """生成的测试用例视图集"""
     queryset = GeneratedTestCase.objects.all()
     serializer_class = GeneratedTestCaseSerializer
     pagination_class = GeneratedTestCasePagination
     http_method_names = ['get', 'patch']  # 只允许GET和PATCH方法
 
-    def get_queryset(self):
-        queryset = super().get_queryset()
+    def base_queryset(self):
+        queryset = super().base_queryset()
 
         # 按需求ID过滤
         requirement_id = self.request.query_params.get('requirement_id')
@@ -547,13 +559,13 @@ class GeneratedTestCaseViewSet(viewsets.ModelViewSet):
             )
 
 
-class AnalysisTaskViewSet(viewsets.ReadOnlyModelViewSet):
+class AnalysisTaskViewSet(ProjectAccessMixin, viewsets.ReadOnlyModelViewSet):
     """分析任务视图集"""
     queryset = AnalysisTask.objects.all()
     serializer_class = AnalysisTaskSerializer
 
-    def get_queryset(self):
-        queryset = super().get_queryset()
+    def base_queryset(self):
+        queryset = super().base_queryset()
         document_id = self.request.query_params.get('document_id')
         if document_id:
             queryset = queryset.filter(document_id=document_id)
@@ -571,15 +583,15 @@ class AnalysisTaskViewSet(viewsets.ReadOnlyModelViewSet):
         })
 
 
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import AllowAny
-from django.views.decorators.csrf import csrf_exempt
+from rest_framework.decorators import api_view
 
 
 @csrf_exempt
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def upload_and_analyze(request):
+    if request.data.get('project'):
+        require(request, 'projects', as_ids(request.data['project']))
     """上传文档并立即开始分析"""
     try:
         # 创建文档
@@ -672,8 +684,10 @@ def upload_and_analyze(request):
 
 @csrf_exempt
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def analyze_text(request):
+    if request.data.get('project'):
+        require(request, 'projects', as_ids(request.data['project']))
     """直接分析文本内容"""
     try:
         title = request.data.get('title', '')
@@ -688,7 +702,7 @@ def analyze_text(request):
             title=title,
             document_type='txt',
             status='analyzing',
-            uploaded_by_id=1,  # 使用默认用户ID，或者从request.user获取
+            uploaded_by=request.user,
             project_id=project_id if project_id else None,
             extracted_text=description
         )
@@ -766,8 +780,10 @@ def analyze_text(request):
 
 @csrf_exempt
 @api_view(['POST'])
-@permission_classes([AllowAny])
+@permission_classes([IsAuthenticated])
 def analyze_text(request):
+    if request.data.get('project'):
+        require(request, 'projects', as_ids(request.data['project']))
     """分析手动输入的需求文本"""
     try:
         title = request.data.get('title')
@@ -783,7 +799,7 @@ def analyze_text(request):
             file=None,  # 手动输入没有文件
             document_type='txt',
             status='analyzing',
-            uploaded_by_id=1,  # 使用默认用户ID，或者从request.user获取
+            uploaded_by=request.user,
             project_id=project_id if project_id else None,
             extracted_text=description
         )
@@ -904,6 +920,7 @@ def analyze_text(request):
 class AIModelConfigViewSet(viewsets.ModelViewSet):
     """AI模型配置视图集"""
     queryset = AIModelConfig.objects.select_related('created_by').prefetch_related('created_by__feishu_identities')
+    permission_classes = [AdminWrite]
     serializer_class = AIModelConfigSerializer
 
     def get_queryset(self):
@@ -1218,6 +1235,7 @@ class AIModelConfigViewSet(viewsets.ModelViewSet):
 class PromptConfigViewSet(viewsets.ModelViewSet):
     """提示词配置视图集"""
     queryset = PromptConfig.objects.select_related('created_by').prefetch_related('created_by__feishu_identities')
+    permission_classes = [AdminWrite]
     serializer_class = PromptConfigSerializer
 
     def get_queryset(self):
@@ -1369,6 +1387,7 @@ class PromptConfigViewSet(viewsets.ModelViewSet):
 class GenerationConfigViewSet(viewsets.ModelViewSet):
     """生成行为配置视图集"""
     queryset = GenerationConfig.objects.all()
+    permission_classes = [AdminWrite]
     serializer_class = GenerationConfigSerializer
 
     def get_queryset(self):
@@ -1436,7 +1455,7 @@ class GenerationConfigViewSet(viewsets.ModelViewSet):
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-class TestCaseGenerationTaskViewSet(viewsets.ModelViewSet):
+class TestCaseGenerationTaskViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """测试用例生成任务视图集"""
     queryset = TestCaseGenerationTask.objects.select_related('feishu_export')
     serializer_class = TestCaseGenerationTaskSerializer
@@ -1444,8 +1463,8 @@ class TestCaseGenerationTaskViewSet(viewsets.ModelViewSet):
     http_method_names = ['get', 'post', 'patch', 'delete']  # 允许GET、POST、PATCH和DELETE方法
     lookup_field = 'task_id'  # 使用task_id作为查找字段
 
-    def get_queryset(self):
-        queryset = super().get_queryset()
+    def base_queryset(self):
+        queryset = super().base_queryset()
         # Imported private documents and their output stay scoped to their owner.
         from django.db.models import Q
         user = getattr(self.request, 'user', None)
@@ -2068,7 +2087,7 @@ class TestCaseGenerationTaskViewSet(viewsets.ModelViewSet):
         methods=['get'],
         url_path='stream_progress',
         renderer_classes=[PassThroughRenderer],
-        permission_classes=[]  # 允许访问，task_id本身就是安全标识
+        permission_classes=[PrivateStream]
     )
     def stream_progress_sse(self, request, task_id=None):
         """
@@ -2084,42 +2103,15 @@ class TestCaseGenerationTaskViewSet(viewsets.ModelViewSet):
                 f"SSE连接请求: task_id={task_id}, user={request.user}, authenticated={request.user.is_authenticated}, path={request.path}, origin={request_origin}")
 
             # 动态获取CORS origin - 使用 Django 配置优先
-            def get_allowed_origin(origin):
-                """获取允许的CORS origin，优先使用 settings 配置"""
-                if getattr(settings, 'CORS_ALLOW_ALL_ORIGINS', False):
-                    return origin or '*'
-
-                allowed_origins = getattr(settings, 'CORS_ALLOWED_ORIGINS', []) or []
-                if origin in allowed_origins:
-                    return origin
-
-                # 兼容未配置时的本地开发默认
-                local_defaults = ['http://localhost:3000', 'http://127.0.0.1:3000']
-                if origin in local_defaults:
-                    return origin
-
-                # 如果未匹配，优先返回第一个允许的 origin（避免返回错误的 localhost）
-                if allowed_origins:
-                    return allowed_origins[0]
-
-                # 最后兜底：返回请求 origin（若存在）
-                return origin or 'http://localhost:3000'
-
-            cors_origin = get_allowed_origin(request_origin)
 
             # 处理 CORS 预检请求
             if request.method == 'OPTIONS':
                 from django.http import HttpResponse
                 response = HttpResponse()
-                response['Access-Control-Allow-Origin'] = cors_origin
-                response['Access-Control-Allow-Methods'] = 'GET, OPTIONS'
-                response['Access-Control-Allow-Headers'] = 'Content-Type'
-                response['Access-Control-Allow-Credentials'] = 'true'
-                response['Access-Control-Max-Age'] = '86400'
                 return response
 
             # 获取任务对象
-            task = TestCaseGenerationTask.objects.filter(task_id=task_id).first()
+            task = self.get_queryset().filter(task_id=task_id).first()
             if task and hasattr(task, 'feishu_export') and (
                     not request.user.is_authenticated or task.created_by_id != request.user.pk):
                 from django.http import HttpResponse
@@ -2133,8 +2125,6 @@ class TestCaseGenerationTaskViewSet(viewsets.ModelViewSet):
                     status=404,
                     content_type='application/json'
                 )
-                response['Access-Control-Allow-Origin'] = cors_origin
-                response['Access-Control-Allow-Credentials'] = 'true'
                 return response
 
             # 记录上次发送的stream_position
@@ -2333,11 +2323,8 @@ class TestCaseGenerationTaskViewSet(viewsets.ModelViewSet):
                 response['Connection'] = 'keep-alive'
 
             # 设置CORS头部 - 使用动态计算的cors_origin
-            response['Access-Control-Allow-Origin'] = cors_origin
-            response['Access-Control-Allow-Credentials'] = 'true'
-            response['Access-Control-Allow-Headers'] = 'Content-Type, Cache-Control'
 
-            logger.info(f"SSE连接建立成功: task_id={task_id}, cors_origin={cors_origin}")
+            logger.info(f"SSE连接建立成功: task_id={task_id}, origin={request_origin}")
             return response
 
         except Exception as e:
@@ -2348,31 +2335,11 @@ class TestCaseGenerationTaskViewSet(viewsets.ModelViewSet):
             # 获取允许的origin
             request_origin = request.META.get('HTTP_ORIGIN', 'unknown')
 
-            def get_allowed_origin(origin):
-                if getattr(settings, 'CORS_ALLOW_ALL_ORIGINS', False):
-                    return origin or '*'
-
-                allowed_origins = getattr(settings, 'CORS_ALLOWED_ORIGINS', []) or []
-                if origin in allowed_origins:
-                    return origin
-
-                local_defaults = ['http://localhost:3000', 'http://127.0.0.1:3000']
-                if origin in local_defaults:
-                    return origin
-
-                if allowed_origins:
-                    return allowed_origins[0]
-
-                return origin or 'http://localhost:3000'
-
-            cors_origin = get_allowed_origin(request_origin)
             response = HttpResponse(
                 json.dumps({'error': f'流式推送失败: {str(e)}'}),
                 status=500,
                 content_type='application/json'
             )
-            response['Access-Control-Allow-Origin'] = cors_origin
-            response['Access-Control-Allow-Credentials'] = 'true'
             return response
 
     @action(detail=True, methods=['post'])
@@ -2446,9 +2413,7 @@ class TestCaseGenerationTaskViewSet(viewsets.ModelViewSet):
                     else:
                         # 回退到项目选择逻辑
                         user = task.created_by
-                        accessible_projects = Project.objects.filter(
-                            models.Q(owner=user) | models.Q(members=user)
-                        ).distinct()
+                        accessible_projects = allowed(user, 'projects', 'edit')
 
                         # 尝试从前端获取项目ID
                         project_id = request.data.get('project_id')
@@ -2583,9 +2548,7 @@ class TestCaseGenerationTaskViewSet(viewsets.ModelViewSet):
                 else:
                     # 回退到项目选择逻辑
                     user = task.created_by
-                    accessible_projects = Project.objects.filter(
-                        models.Q(owner=user) | models.Q(members=user)
-                    ).distinct()
+                    accessible_projects = allowed(user, 'projects', 'edit')
 
                     # 尝试从前端获取项目ID
                     project_id = request.data.get('project_id')
@@ -2676,9 +2639,7 @@ class TestCaseGenerationTaskViewSet(viewsets.ModelViewSet):
                 else:
                     # 回退到项目选择逻辑
                     user = task.created_by
-                    accessible_projects = Project.objects.filter(
-                        models.Q(owner=user) | models.Q(members=user)
-                    ).distinct()
+                    accessible_projects = allowed(user, 'projects', 'edit')
 
                     # 尝试从前端获取项目ID
                     project_id = request.data.get('project_id')
@@ -3205,7 +3166,7 @@ class TestCaseGenerationTaskViewSet(viewsets.ModelViewSet):
             created_by = request.query_params.get('created_by')
 
             # 构建查询
-            queryset = TestCaseGenerationTask.objects.all()
+            queryset = self.get_queryset()
 
             if status_param:
                 queryset = queryset.filter(status=status_param)
@@ -3255,7 +3216,7 @@ class TestCaseGenerationTaskViewSet(viewsets.ModelViewSet):
 
 class ConfigStatusViewSet(viewsets.ViewSet):
     """配置状态检查视图集"""
-    permission_classes = []  # 允许未认证用户访问
+    permission_classes = [IsAuthenticated]
 
     @action(detail=False, methods=['get'])
     def check(self, request):

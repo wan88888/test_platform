@@ -107,7 +107,7 @@
           <template #default="{ row }">
             <el-switch
               :model-value="row.status === 'ACTIVE'"
-              :loading="togglingId === row.id"
+              :disabled="!access.can('perf', row.project)" :loading="togglingId === row.id"
               @change="handleToggle(row)"
             />
           </template>
@@ -157,7 +157,7 @@
               link
               type="primary"
               :loading="runningId === row.id"
-              @click="handleRunNow(row)"
+              :disabled="!access.can('perf', row.project, 'run')" @click="handleRunNow(row)"
             >
               {{ t('performanceTesting.scheduled.runNow') }}
             </el-button>
@@ -170,10 +170,10 @@
               </el-button>
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item command="edit">
+                  <el-dropdown-item :disabled="!access.can('perf', row.project)" command="edit">
                     {{ t('performanceTesting.common.edit') }}
                   </el-dropdown-item>
-                  <el-dropdown-item command="delete" divided>
+                  <el-dropdown-item :disabled="!access.can('perf', row.project)" command="delete" divided>
                     {{ t('performanceTesting.common.delete') }}
                   </el-dropdown-item>
                 </el-dropdown-menu>
@@ -409,6 +409,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'

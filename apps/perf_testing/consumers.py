@@ -3,6 +3,7 @@
 沿用 app_automation 的消费者范式：一个执行一个 group，
 子进程通过 executor.push_update() 往 group 里发消息。
 """
+from apps.governance.sockets import can_subscribe
 import logging
 
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
@@ -41,12 +42,12 @@ class PerfExecutionConsumer(AsyncJsonWebsocketConsumer):
         """
         user = self.scope.get('user')
         if user is not None and getattr(user, 'is_authenticated', False):
-            return True
+            return await can_subscribe(self.scope, 'perf_testing.PerfExecution')
         token = self._extract_token()
         if not token:
             return False
         execution = await self._lookup_by_token(token)
-        return execution is not None
+        return execution is not None and str(execution.pk) == str(self.scope['url_route']['kwargs']['execution_id'])
 
     def _extract_token(self):
         qs = self.scope.get('query_string', b'')
@@ -84,6 +85,9 @@ class PerfExecutionConsumer(AsyncJsonWebsocketConsumer):
 
     async def execution_update(self, event):
         try:
+            if not await self._authenticate():
+                await self.close(code=4403)
+                return
             await self.send_json(event)
         except Exception as exc:  # noqa: BLE001
             logger.error('压测 WebSocket 推送失败: %s', exc)

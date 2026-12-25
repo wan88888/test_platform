@@ -1,3 +1,4 @@
+from apps.governance.policy import ProjectAccessMixin
 from rest_framework import viewsets, status, permissions
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -14,7 +15,7 @@ from apps.testcases.models import TestCase
 from apps.users.models import User
 
 
-class TestCaseReviewViewSet(viewsets.ModelViewSet):
+class TestCaseReviewViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
     
     def get_serializer_class(self):
@@ -22,7 +23,7 @@ class TestCaseReviewViewSet(viewsets.ModelViewSet):
             return TestCaseReviewCreateSerializer
         return TestCaseReviewSerializer
     
-    def get_queryset(self):
+    def base_queryset(self):
         queryset = TestCaseReview.objects.select_related('creator').prefetch_related(
             'projects', 'testcases', 'reviewers', 'comments', 'reviewassignment_set__reviewer'
         )
@@ -111,7 +112,7 @@ class TestCaseReviewViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'])
     def my_reviews(self, request):
         """获取我的评审任务"""
-        reviews = TestCaseReview.objects.filter(
+        reviews = self.get_queryset().filter(
             reviewers=request.user
         ).select_related('creator').prefetch_related('projects')
         
@@ -119,7 +120,7 @@ class TestCaseReviewViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
 
-class TestCaseReviewCommentViewSet(viewsets.ModelViewSet):
+class TestCaseReviewCommentViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
     
     def get_serializer_class(self):
@@ -127,7 +128,7 @@ class TestCaseReviewCommentViewSet(viewsets.ModelViewSet):
             return TestCaseReviewCommentCreateSerializer
         return TestCaseReviewCommentSerializer
     
-    def get_queryset(self):
+    def base_queryset(self):
         review_id = self.request.query_params.get('review', None)
         testcase_id = self.request.query_params.get('testcase', None)
         
@@ -144,7 +145,7 @@ class TestCaseReviewCommentViewSet(viewsets.ModelViewSet):
         serializer.save(author=self.request.user)
 
 
-class ReviewTemplateViewSet(viewsets.ModelViewSet):
+class ReviewTemplateViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
     
     def get_serializer_class(self):
@@ -152,7 +153,7 @@ class ReviewTemplateViewSet(viewsets.ModelViewSet):
             return ReviewTemplateCreateSerializer
         return ReviewTemplateSerializer
     
-    def get_queryset(self):
+    def base_queryset(self):
         project_id = self.request.query_params.get('project', None)
         queryset = ReviewTemplate.objects.select_related('creator').prefetch_related('project', 'default_reviewers')
         

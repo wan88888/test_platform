@@ -33,7 +33,7 @@
         <el-table-column type="selection" width="55" />
         <el-table-column prop="name" :label="$t('uiAutomation.suite.suiteName')" min-width="200">
           <template #default="{ row }">
-            <el-link @click="editSuite(row.id)" type="primary">
+            <el-link :disabled="!access.can('ui', row.project, 'edit')" @click="editSuite(row.id)" type="primary">
               {{ row.name }}
             </el-link>
           </template>
@@ -65,15 +65,15 @@
         <el-table-column prop="updated_at" :label="$t('uiAutomation.common.updateTime')" width="180" :formatter="formatDate" />
         <el-table-column :label="$t('uiAutomation.common.operation')" width="240" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" type="primary" @click="editSuite(row.id)">
+            <el-button size="small" type="primary" :disabled="!access.can('ui', row.project, 'edit')" @click="editSuite(row.id)">
               <el-icon><Edit /></el-icon>
               {{ $t('uiAutomation.common.edit') }}
             </el-button>
-            <el-button size="small" type="success" @click="runSuite(row)">
+            <el-button size="small" type="success" :disabled="!access.can('ui', row.project, 'run')" @click="runSuite(row)">
               <el-icon><RefreshRight /></el-icon>
               {{ $t('uiAutomation.common.run') }}
             </el-button>
-            <el-button size="small" type="danger" @click="deleteSuite(row.id)">
+            <el-button size="small" type="danger" :disabled="!access.can('ui', row.project, 'edit')" @click="deleteSuite(row.id)">
               <el-icon><Delete /></el-icon>
               {{ $t('uiAutomation.common.delete') }}
             </el-button>
@@ -176,7 +176,7 @@
                     </template>
                   </el-table-column>
                   <el-table-column :label="$t('uiAutomation.common.operation')" width="120">
-                    <template #default="{ row, $index }">
+                    <template #default="{ $index }">
                       <el-button
                         size="small"
                         text
@@ -258,6 +258,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {

@@ -1176,7 +1176,6 @@ function stepsPayload() {
   return steps.value.map((s, idx) => {
     const copy = { ...s, order: idx }
     delete copy._uid
-    delete copy.id
     delete copy.scenario
     return copy
   })
@@ -1200,7 +1199,8 @@ async function handleSave(silent = false) {
     } else {
       await updatePerfScenario(scenarioId.value, buildPayload())
     }
-    await savePerfScenarioSteps(scenarioId.value, stepsPayload())
+    const { data: saved } = await savePerfScenarioSteps(scenarioId.value, stepsPayload())
+    steps.value = saved.steps.map(withUid)
     dirty.value = false
     if (!silent) ElMessage.success(t('performanceTesting.common.saveSuccess'))
     return true

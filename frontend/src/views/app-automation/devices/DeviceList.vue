@@ -4,6 +4,10 @@
     <div class="device-header">
       <h3>{{ $t('appAutomation.device.title') }}</h3>
       <div class="device-actions">
+        <el-select v-model="filterProject" clearable filterable placeholder="全部项目" style="width: 175px">
+          <el-option v-if="access.systemAdmin" label="未分配" :value="0" />
+          <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
+        </el-select>
         <el-button
           type="primary"
           :icon="Refresh"
@@ -14,6 +18,7 @@
         </el-button>
         <el-button
           type="success"
+          v-if="access.systemAdmin"
           :icon="Plus"
           @click="showAddRemoteDialog"
         >
@@ -25,13 +30,20 @@
     <!-- 设备列表 -->
     <el-table
       v-loading="loading"
-      :data="devices"
+      :data="visibleDevices"
       style="width: 100%; margin-top: 20px"
       :empty-text="emptyText"
     >
       <el-table-column prop="name" :label="$t('appAutomation.device.deviceName')" min-width="150">
         <template #default="{ row }">
           <span>{{ row.name || row.device_id }}</span>
+        </template>
+      </el-table-column>
+
+      <el-table-column label="所属项目" min-width="145" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span v-if="row.project">{{ row.project_name }}</span>
+          <el-tag v-else type="warning">未分配</el-tag>
         </template>
       </el-table-column>
 
@@ -93,10 +105,15 @@
         </template>
       </el-table-column>
 
-      <el-table-column :label="$t('appAutomation.common.operation')" width="250" fixed="right">
+      <el-table-column :label="$t('appAutomation.common.operation')" width="290" fixed="right">
         <template #default="{ row }">
+          <el-tag v-if="row.in_use" size="small">执行中</el-tag>
+          <el-button v-if="access.systemAdmin" link type="primary" size="small"
+            :disabled="row.in_use || row.status === 'locked'" @click="openAssignment(row)">
+            {{ row.project ? '回收设备' : '分配项目' }}
+          </el-button>
           <el-button
-            v-if="row.status === 'available' || row.status === 'online'"
+            v-if="row.project && access.can('app', row.project, 'run') && ['online', 'available'].includes(row.status)"
             link
             size="small"
             type="primary"
@@ -105,7 +122,7 @@
             {{ $t('appAutomation.device.lock') }}
           </el-button>
           <el-button
-            v-if="row.status === 'locked'"
+            v-if="!row.in_use && row.status === 'locked' && (access.systemAdmin || row.locked_by === user.user?.id)"
             link
             size="small"
             type="success"
@@ -114,7 +131,7 @@
             {{ $t('appAutomation.device.unlock') }}
           </el-button>
           <el-button
-            v-if="isRemoteDevice(row.connection_type) && row.status === 'offline'"
+            v-if="access.systemAdmin && isRemoteDevice(row.connection_type) && row.status === 'offline'"
             link
             size="small"
             type="warning"
@@ -131,7 +148,7 @@
             {{ $t('appAutomation.common.details') }}
           </el-button>
           <el-button
-            v-if="isRemoteDevice(row.connection_type) && (row.status === 'online' || row.status === 'available')"
+            v-if="access.systemAdmin && isRemoteDevice(row.connection_type) && (row.status === 'online' || row.status === 'available')"
             link
             size="small"
             type="warning"
@@ -143,6 +160,7 @@
             link
             size="small"
             type="danger"
+            v-if="access.systemAdmin && !row.project && !row.in_use && row.status !== 'locked'"
             @click="handleDeleteDevice(row)"
           >
             {{ $t('appAutomation.common.delete') }}
@@ -152,6 +170,23 @@
     </el-table>
 
     <!-- 添加远程设备对话框 -->
+    <el-dialog v-model="showAssign" :title="assigning?.project ? '回收设备' : '分配项目'" width="460px">
+      <p>{{ assigning?.name }} · {{ assigning?.device_id }}</p>
+      <el-alert v-if="assigning?.project" type="warning" :closable="false"
+        :title="`将从「${assigning.project_name}」回收设备，暂停关联定时任务并解除历史记录的设备关联。请在再次分配前清理设备。`" />
+      <template v-else>
+        <el-select v-model="targetProject" filterable placeholder="选择 APP 项目">
+          <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
+        </el-select>
+        <el-checkbox v-model="cleaned">已清理设备上的账号、应用数据及本地文件</el-checkbox>
+      </template>
+      <template #footer>
+        <el-button @click="showAssign = false">取消</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!assigning?.project && (!targetProject || !cleaned)"
+          @click="saveAssignment">确认</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog
       v-model="addRemoteDialogVisible"
       :title="$t('appAutomation.device.addRemoteDevice')"
@@ -274,7 +309,8 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Plus } from '@element-plus/icons-vue'
 import {
-  getDeviceList,
+  getDevicePool,
+  assignDevice,
   discoverDevices,
   lockDevice as apiLockDevice,
   unlockDevice as apiUnlockDevice,
@@ -285,7 +321,45 @@ import {
 import { getDeviceStatusType, getDeviceStatusText, formatDateTime } from '@/utils/app-automation-helpers'
 import { useI18n } from 'vue-i18n'
 
+import { useAccess } from '@/stores/access'
+import { useUserStore } from '@/stores/user'
+
 const { t } = useI18n()
+const access = useAccess()
+const user = useUserStore()
+const projects = computed(() => access.projects.filter(p => p.module === 'app'))
+const filterProject = ref(null)
+const visibleDevices = computed(() => devices.value.filter(d =>
+  (access.systemAdmin || (d.project && access.can('app', d.project, 'read'))) &&
+  (filterProject.value == null || (d.project ?? 0) === filterProject.value)
+))
+const assigning = ref(null)
+const showAssign = ref(false)
+const saving = ref(false)
+const targetProject = ref(null)
+const cleaned = ref(false)
+
+function openAssignment(row) {
+  assigning.value = row
+  targetProject.value = null
+  cleaned.value = false
+  showAssign.value = true
+}
+
+async function saveAssignment() {
+  saving.value = true
+  try {
+    await assignDevice(assigning.value.id, targetProject.value, cleaned.value)
+    showAssign.value = false
+    ElMessage.success(targetProject.value ? '设备已分配' : '设备已回收')
+    await getDevices()
+  } catch (error) {
+    const data = error.response?.data
+    ElMessage.error(data?.device || data?.detail || '设备状态已变化或分配失败，请刷新后重试')
+  } finally {
+    saving.value = false
+  }
+}
 
 // Refs
 const remoteDeviceFormRef = ref(null)
@@ -325,12 +399,12 @@ const remoteDeviceRules = computed(() => ({
 const getDevices = async () => {
   loading.value = true
   try {
-    const res = await getDeviceList({ page: 1, page_size: 1000 })
-    devices.value = res.data.results || []
+    devices.value = await getDevicePool()
     if (devices.value.length === 0) {
       emptyText.value = t('appAutomation.device.emptyText')
     }
   } catch (error) {
+    devices.value = []
     console.error('获取设备列表失败:', error)
     ElMessage.error(t('appAutomation.device.messages.loadFailed') + ': ' + (error.message || t('appAutomation.device.unknownError')))
   } finally {
@@ -339,11 +413,12 @@ const getDevices = async () => {
 }
 
 const refreshDevices = async () => {
+  if (!access.systemAdmin) return getDevices()
   refreshing.value = true
   try {
     const res = await discoverDevices()
     if (res.data.success) {
-      devices.value = res.data.devices || []
+      await getDevices()
       ElMessage.success(res.data.message || t('appAutomation.device.messages.refreshedSuccess'))
     } else {
       ElMessage.error(res.data.message || t('appAutomation.device.messages.refreshFailed'))

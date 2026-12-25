@@ -56,8 +56,8 @@
         </el-table-column>
         <el-table-column :label="$t('project.actions')" width="150" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" @click="editProject(row)">{{ $t('common.edit') }}</el-button>
-            <el-button size="small" type="danger" @click="deleteProject(row)">{{ $t('common.delete') }}</el-button>
+            <el-button size="small" :disabled="!access.can('projects', row, 'manage')" @click="editProject(row)">{{ $t('common.edit') }}</el-button>
+            <el-button size="small" type="danger" :disabled="!access.can('projects', row, 'manage')" @click="deleteProject(row)">{{ $t('common.delete') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -117,6 +117,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, reactive, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'

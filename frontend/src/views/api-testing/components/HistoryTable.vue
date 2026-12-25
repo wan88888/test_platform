@@ -6,7 +6,7 @@
       style="width: 100%"
       @selection-change="$emit('selection-change', $event)"
     >
-      <el-table-column type="selection" width="55" align="center" />
+      <el-table-column type="selection" :selectable="row => row.can_delete" width="55" align="center" />
       <el-table-column prop="request.name" :label="$t('apiTesting.component.historyTable.requestName')" min-width="200" />
       <el-table-column prop="request.method" :label="$t('apiTesting.component.historyTable.method')" width="80">
         <template #default="scope">
@@ -52,7 +52,7 @@
           <el-button link type="primary" @click="$emit('retry-request', scope.row)" size="small">
             {{ $t('apiTesting.component.historyTable.retryRequest') }}
           </el-button>
-          <el-button link type="danger" @click="$emit('delete-item', scope.row)" size="small">
+          <el-button v-if="scope.row.can_delete" link type="danger" @click="$emit('delete-item', scope.row)" size="small">
             {{ $t('apiTesting.component.historyTable.delete') }}
           </el-button>
         </template>

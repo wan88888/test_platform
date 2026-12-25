@@ -3,11 +3,12 @@
 危险工具（run_*/create_*）的执行体统一在此实现，preview/confirm 工具
 与监控页「手动批准」共用同一入口，保证行为一致。
 """
+from apps.governance.access import allowed, scoped
 import hashlib
 import json
 import logging
 
-from django.db.models import Q
+from apps.api_testing.redaction import redact
 
 logger = logging.getLogger(__name__)
 
@@ -17,23 +18,19 @@ logger = logging.getLogger(__name__)
 # --------------------------------------------------------------------- #
 
 def accessible_projects(user):
-    from apps.projects.models import Project
-    return Project.objects.filter(Q(owner=user) | Q(members=user)).distinct()
+    return allowed(user, 'projects')
 
 
 def accessible_api_projects(user):
-    from apps.api_testing.models import ApiProject
-    return ApiProject.objects.filter(Q(owner=user) | Q(members=user)).distinct()
+    return allowed(user, 'api')
 
 
 def accessible_ui_projects(user):
-    from apps.ui_automation.models import UiProject
-    return UiProject.objects.filter(Q(owner=user) | Q(members=user)).distinct()
+    return allowed(user, 'ui')
 
 
 def accessible_perf_projects(user):
-    from apps.perf_testing.models import PerfProject
-    return PerfProject.objects.filter(Q(owner=user) | Q(members=user)).distinct()
+    return allowed(user, 'perf')
 
 
 def args_digest(arguments: dict) -> str:
@@ -41,7 +38,7 @@ def args_digest(arguments: dict) -> str:
     try:
         raw = json.dumps(arguments, ensure_ascii=False, sort_keys=True, default=str)
     except Exception:  # noqa: BLE001
-        raw = repr(arguments)
+        raw = '[unavailable]'
     return hashlib.sha256(raw.encode('utf-8')).hexdigest()[:32]
 
 
@@ -69,10 +66,10 @@ def _mask_value_tree(value):
 def mask_sensitive_args(arguments: dict, max_len: int = ARGS_BRIEF_MAX_LEN) -> str:
     """参数脱敏截断文本：敏感字段值替换为 ***，超长截断，供审计回溯。"""
     try:
-        raw = json.dumps(_mask_value_tree(arguments or {}),
+        raw = json.dumps(_mask_value_tree(redact(arguments or {})),
                          ensure_ascii=False, default=str)
     except Exception:  # noqa: BLE001 - 序列化失败降级为 repr
-        raw = repr(arguments)
+        raw = '[unavailable]'
     if len(raw) > max_len:
         raw = raw[:max_len] + '...(已截断)'
     return raw
@@ -88,23 +85,26 @@ class McpActionError(Exception):
 
 def run_api_suite_action(arguments: dict, user) -> dict:
     from apps.api_testing.models import TestSuite
-    from apps.api_testing.suite_runner import start_suite_execution
+    from apps.api_testing.utils import execute_test_suite
 
     suite_id = arguments.get('suite_id')
-    suite = TestSuite.objects.filter(
-        id=suite_id, project__in=accessible_api_projects(user)
-    ).select_related('project').first()
+    suite = scoped(TestSuite.objects.filter(id=suite_id), user, 'run').select_related('environment').first()
     if not suite:
         raise McpActionError(f'测试套件 {suite_id} 不存在或无权限')
 
-    execution = start_suite_execution(suite, user)
+    from rest_framework.exceptions import PermissionDenied
+    try:
+        result = execute_test_suite(suite, suite.environment, user)
+    except PermissionDenied as exc:
+        raise McpActionError(str(exc)) from exc
+    if not result.get('success'):
+        raise McpActionError('套件执行失败')
     return {
-        'execution_id': execution.id,
+        'execution_id': result['execution_id'],
         'suite_id': suite.id,
         'suite_name': suite.name,
-        'total_requests': execution.total_requests,
-        'status': execution.status,
-        'hint': '执行已异步启动，可通过执行 ID 查询结果',
+        'total_requests': result['total_count'],
+        'status': 'FAILED' if result['failed_count'] else 'COMPLETED',
     }
 
 
@@ -114,7 +114,7 @@ def run_ui_case_action(arguments: dict, user) -> dict:
 
     case_id = arguments.get('case_id')
     case = TestCase.objects.filter(
-        id=case_id, project__in=accessible_ui_projects(user)
+        id=case_id, project__in=allowed(user, 'ui', 'run')
     ).select_related('project').first()
     if not case:
         raise McpActionError(f'UI 用例 {case_id} 不存在或无权限')
@@ -146,7 +146,7 @@ def run_perf_scene_action(arguments: dict, user) -> dict:
 
     scene_id = arguments.get('scene_id')
     scenario = PerfScenario.objects.filter(
-        id=scene_id, project__in=accessible_perf_projects(user)
+        id=scene_id, project__in=allowed(user, 'perf', 'run')
     ).select_related('project').first()
     if not scenario:
         raise McpActionError(f'压测场景 {scene_id} 不存在或无权限')
@@ -171,7 +171,7 @@ def create_testcase_action(arguments: dict, user) -> dict:
     from apps.testcases.models import TestCase, TestCaseStep
 
     project_id = arguments.get('project_id')
-    project = accessible_projects(user).filter(id=project_id).first()
+    project = allowed(user, 'projects', 'edit').filter(id=project_id).first()
     if not project:
         raise McpActionError(f'项目 {project_id} 不存在或无权限')
 
@@ -222,17 +222,17 @@ def build_preview(tool_name: str, arguments: dict, user) -> str:
     try:
         if tool_name == 'confirm_run_api_suite':
             from apps.api_testing.models import TestSuite
-            suite = TestSuite.objects.filter(id=arguments.get('suite_id')).first()
+            suite = scoped(TestSuite.objects.filter(id=arguments.get('suite_id')), user, 'run').first()
             count = suite.requests.count() if suite else 0
             return f'将执行 API 测试套件「{suite.name if suite else arguments.get("suite_id")}」（约 {count} 个请求）'
         if tool_name == 'confirm_run_ui_case':
             from apps.ui_automation.models import TestCase as UiCase
-            case = UiCase.objects.filter(id=arguments.get('case_id')).first()
+            case = UiCase.objects.filter(project__in=allowed(user, 'ui', 'run'), id=arguments.get('case_id')).first()
             return (f'将以 {arguments.get("engine", "playwright")} 无头模式执行 UI 用例'
                     f'「{case.name if case else arguments.get("case_id")}」')
         if tool_name == 'confirm_run_perf_scene':
             from apps.perf_testing.models import PerfScenario
-            scene = PerfScenario.objects.filter(id=arguments.get('scene_id')).first()
+            scene = PerfScenario.objects.filter(project__in=allowed(user, 'perf', 'run'), id=arguments.get('scene_id')).first()
             load = (scene.get_load_config() if scene else {}) or {}
             return (f'将对压测场景「{scene.name if scene else arguments.get("scene_id")}」发起压测'
                     f'（并发 {load.get("concurrency", "?")}，时长 {load.get("duration", "?")}s）')

@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """APP自动化项目管理视图"""
+from rest_framework.exceptions import ValidationError
+from apps.governance.access import allowed
+from apps.governance.policy import ProjectAccessMixin
 from rest_framework import viewsets
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.filters import SearchFilter, OrderingFilter
 from django_filters.rest_framework import DjangoFilterBackend
-from django.db import models
 import logging
 
 from .test_case_views import AppPagination
@@ -18,7 +20,7 @@ from ..serializers import (
 logger = logging.getLogger(__name__)
 
 
-class AppProjectViewSet(viewsets.ModelViewSet):
+class AppProjectViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """APP自动化项目 ViewSet"""
     queryset = AppProject.objects.all()
     permission_classes = [IsAuthenticated]
@@ -36,11 +38,14 @@ class AppProjectViewSet(viewsets.ModelViewSet):
             return AppProjectUpdateSerializer
         return AppProjectSerializer
 
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
-        return AppProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        return allowed(user, 'app')
+
+    def perform_destroy(self, instance):
+        if instance.devices.exists():
+            raise ValidationError('请先由系统管理员回收该项目的设备')
+        super().perform_destroy(instance)
 
     def perform_create(self, serializer):
         serializer.save(owner=self.request.user)

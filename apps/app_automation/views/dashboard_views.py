@@ -1,17 +1,16 @@
 # -*- coding: utf-8 -*-
 """APP自动化仪表盘视图"""
+from ..device_access import inventory
+from apps.governance.access import as_ids, scoped
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from django.utils import timezone
-from django.db.models import Count, Q
 from datetime import timedelta
 import logging
 
 from ..models import (
-    AppDevice,
-    AppElement,
     AppTestCase,
     AppTestExecution,
 )
@@ -27,30 +26,39 @@ class AppDashboardViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def statistics(self, request):
         """获取统计数据"""
+        projects = as_ids(request.query_params['project']) if request.query_params.get('project') else None
         try:
             # 设备统计
-            total_devices = AppDevice.objects.count()
-            online_devices = AppDevice.objects.filter(status='online').count()
-            locked_devices = AppDevice.objects.filter(status='locked').count()
+            devices = inventory(request.user)
+            if projects:
+                devices = devices.filter(project_id__in=projects)
+            total_devices = devices.count()
+            online_devices = devices.filter(status='online').count()
+            locked_devices = devices.filter(status='locked').count()
             
             # 测试用例统计
-            total_cases = AppTestCase.objects.count()
+            cases = scoped(AppTestCase.objects.all(), request.user)
             
             # 执行统计（最近30天）
             thirty_days_ago = timezone.now() - timedelta(days=30)
             
-            executions = AppTestExecution.objects.filter(
+            visible = scoped(AppTestExecution.objects.all(), request.user)
+            if projects:
+                cases = cases.filter(project_id__in=projects)
+                visible = visible.filter(test_case__project_id__in=projects)
+            total_cases = cases.count()
+            executions = visible.filter(
                 created_at__gte=thirty_days_ago
             )
             
             total_executions = executions.count()
-            success_executions = executions.filter(status='success').count()
-            failed_executions = executions.filter(status='failed').count()
+            success_executions = executions.filter(result='passed').count()
+            failed_executions = executions.filter(result='failed').count()
             
             pass_rate = round((success_executions / total_executions * 100) if total_executions > 0 else 0, 2)
             
             # 最近执行记录
-            recent_executions = AppTestExecution.objects.order_by('-created_at')[:10]
+            recent_executions = visible.select_related('device', 'test_case', 'user').order_by('-created_at')[:10]
             recent_executions_data = AppTestExecutionSerializer(recent_executions, many=True).data
             
             return Response({
@@ -60,7 +68,7 @@ class AppDashboardViewSet(viewsets.ViewSet):
                         'total': total_devices,
                         'online': online_devices,
                         'locked': locked_devices,
-                        'available': total_devices - locked_devices
+                        'available': devices.filter(project__isnull=False, status__in=('online', 'available')).count()
                     },
                     'test_cases': {
                         'total': total_cases

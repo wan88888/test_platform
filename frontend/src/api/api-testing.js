@@ -157,6 +157,14 @@ export function batchDeleteRequestHistory(ids) {
   })
 }
 
+// 清空当前用户有权限访问的全部请求历史
+export function clearRequestHistory() {
+  return request({
+    url: '/api-testing/histories/clear/',
+    method: 'post'
+  })
+}
+
 // 获取用户列表
 export function getUsers(params) {
   return request({

@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 
 def _is_privileged(user):
-    return bool(user.is_superuser or user.is_staff)
+    return bool(user.is_superuser)
 
 
 class McpPagination(PageNumberPagination):

@@ -1,3 +1,5 @@
+from apps.governance.access import allowed, scoped
+from apps.governance.policy import ProjectAccessMixin
 from rest_framework import generics, permissions, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
@@ -9,7 +11,7 @@ from .serializers import VersionSerializer, VersionCreateSerializer
 from apps.projects.models import Project
 
 # 版本管理视图
-class VersionListCreateView(generics.ListCreateAPIView):
+class VersionListCreateView(ProjectAccessMixin, generics.ListCreateAPIView):
     """版本列表和创建视图"""
     permission_classes = [permissions.IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
@@ -23,12 +25,10 @@ class VersionListCreateView(generics.ListCreateAPIView):
             return VersionCreateSerializer
         return VersionSerializer
     
-    def get_queryset(self):
+    def base_queryset(self):
         # 只显示用户有权限访问的项目的版本
         user = self.request.user
-        accessible_projects = Project.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'projects')
         
         queryset = Version.objects.filter(projects__in=accessible_projects).distinct()
         
@@ -49,9 +49,7 @@ class VersionListCreateView(generics.ListCreateAPIView):
         project_ids = serializer.validated_data.get('project_ids')
         
         # 检查项目权限
-        accessible_projects = Project.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'projects')
         
         # 验证用户对所有指定项目都有权限
         accessible_project_ids = set(accessible_projects.values_list('id', flat=True))
@@ -63,16 +61,14 @@ class VersionListCreateView(generics.ListCreateAPIView):
         
         serializer.save(created_by=user)
 
-class VersionDetailView(generics.RetrieveUpdateDestroyAPIView):
+class VersionDetailView(ProjectAccessMixin, generics.RetrieveUpdateDestroyAPIView):
     """版本详情视图"""
     serializer_class = VersionSerializer
     permission_classes = [permissions.IsAuthenticated]
     
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
-        accessible_projects = Project.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'projects')
         return Version.objects.filter(projects__in=accessible_projects).distinct()
 
 @api_view(['GET'])
@@ -82,13 +78,11 @@ def get_project_versions(request, project_id):
     user = request.user
     
     # 检查项目权限
-    accessible_projects = Project.objects.filter(
-        models.Q(owner=user) | models.Q(members=user)
-    ).distinct()
+    accessible_projects = allowed(user, 'projects')
     
     if not accessible_projects.filter(id=project_id).exists():
         return Response({'error': '没有权限访问该项目'}, status=status.HTTP_403_FORBIDDEN)
     
-    versions = Version.objects.filter(projects__id=project_id).order_by('-created_at')
+    versions = scoped(Version.objects.filter(projects__id=project_id), user).order_by('-created_at')
     serializer = VersionSerializer(versions, many=True)
     return Response(serializer.data)

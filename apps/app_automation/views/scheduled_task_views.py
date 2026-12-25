@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """APP自动化定时任务视图"""
+from ..device_access import target_device
+from apps.governance.policy import ProjectAccessMixin
 import json
 import logging
 
@@ -13,8 +15,8 @@ from django.utils import timezone
 from .test_case_views import AppPagination
 from ..models import (
     AppScheduledTask, AppNotificationLog,
-    AppTestSuite, AppTestCase, AppDevice,
 )
+from ..task_access import visible_tasks, valid_suite_cases
 from ..serializers import (
     AppScheduledTaskSerializer,
     AppNotificationLogSerializer,
@@ -23,7 +25,7 @@ from ..serializers import (
 logger = logging.getLogger(__name__)
 
 
-class AppScheduledTaskViewSet(viewsets.ModelViewSet):
+class AppScheduledTaskViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """APP定时任务视图集"""
     queryset = AppScheduledTask.objects.all()
     serializer_class = AppScheduledTaskSerializer
@@ -35,6 +37,9 @@ class AppScheduledTaskViewSet(viewsets.ModelViewSet):
     ordering_fields = ['created_at', 'next_run_time', 'last_run_time']
     ordering = ['-created_at']
 
+    def base_queryset(self):
+        return visible_tasks(self.request.user)
+
     @action(detail=True, methods=['post'])
     def pause(self, request, pk=None):
         task = self.get_object()
@@ -45,6 +50,7 @@ class AppScheduledTaskViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     def resume(self, request, pk=None):
         task = self.get_object()
+        target_device(request.user, task.project_id, pk=task.device_id)
         task.status = 'ACTIVE'
         task.next_run_time = task.calculate_next_run()
         task.save(update_fields=['status', 'next_run_time'])
@@ -55,21 +61,15 @@ class AppScheduledTaskViewSet(viewsets.ModelViewSet):
         """立即运行任务"""
         task = self.get_object()
 
+        if not valid_suite_cases(task.test_suite, request.user):
+            return Response({'detail': '套件包含其他项目的用例'}, status=status.HTTP_403_FORBIDDEN)
+        device = target_device(request.user, task.project_id, pk=task.device_id)
         try:
-            if not task.device:
-                return Response({'success': False, 'message': '该任务未配置执行设备'},
-                                status=status.HTTP_400_BAD_REQUEST)
-
-            device = task.device
-            if device.status == 'locked' and device.locked_by != request.user:
-                return Response({'success': False, 'message': '设备已被其他用户锁定'},
-                                status=status.HTTP_400_BAD_REQUEST)
-
             # 更新统计
             task.last_run_time = timezone.now()
             task.total_runs += 1
             task.next_run_time = task.calculate_next_run()
-            task.save()
+            task.save(update_fields=['last_run_time', 'total_runs', 'next_run_time'])
 
             package_name = task.app_package.package_name if task.app_package else ''
 
@@ -151,7 +151,7 @@ class AppScheduledTaskViewSet(viewsets.ModelViewSet):
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-class AppNotificationLogViewSet(viewsets.ReadOnlyModelViewSet):
+class AppNotificationLogViewSet(ProjectAccessMixin, viewsets.ReadOnlyModelViewSet):
     """APP通知日志视图集（只读）"""
     queryset = AppNotificationLog.objects.all()
     serializer_class = AppNotificationLogSerializer
@@ -162,6 +162,9 @@ class AppNotificationLogViewSet(viewsets.ReadOnlyModelViewSet):
     search_fields = ['task_name', 'notification_content']
     ordering_fields = ['created_at', 'sent_at']
     ordering = ['-created_at']
+
+    def base_queryset(self):
+        return AppNotificationLog.objects.filter(task__in=visible_tasks(self.request.user))
 
     @action(detail=True, methods=['post'])
     def retry(self, request, pk=None):

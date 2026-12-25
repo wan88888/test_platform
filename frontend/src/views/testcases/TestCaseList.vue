@@ -76,7 +76,7 @@
           style="width: 100%"
           height="100%"
           @selection-change="handleSelectionChange">
-          <el-table-column type="selection" width="55" />
+          <el-table-column type="selection" width="55" :selectable="row => access.can('projects', row.project)" />
           <el-table-column type="index" :label="$t('testcase.serialNumber')" width="80" :index="getSerialNumber" />
           <el-table-column prop="title" :label="$t('testcase.caseTitle')" min-width="250">
             <template #default="{ row }">
@@ -129,8 +129,8 @@
           </el-table-column>
           <el-table-column :label="$t('project.actions')" width="150" fixed="right">
             <template #default="{ row }">
-              <el-button size="small" @click="editTestCase(row)">{{ $t('common.edit') }}</el-button>
-              <el-button size="small" type="danger" @click="deleteTestCase(row)">{{ $t('common.delete') }}</el-button>
+              <el-button size="small" :disabled="!access.can('projects', row.project, 'edit')" @click="editTestCase(row)">{{ $t('common.edit') }}</el-button>
+              <el-button size="small" type="danger" :disabled="!access.can('projects', row.project, 'edit')" @click="deleteTestCase(row)">{{ $t('common.delete') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -217,6 +217,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -246,7 +248,10 @@ const importForm = ref({
   projectId: ''
 })
 
+let latestListRequest = 0
+
 const fetchTestCases = async () => {
+  const request = ++latestListRequest
   loading.value = true
   try {
     const params = {
@@ -257,12 +262,13 @@ const fetchTestCases = async () => {
       priority: priorityFilter.value
     }
     const response = await api.get('/testcases/', { params })
+    if (request !== latestListRequest) return
     testcases.value = response.data.results || []
     total.value = response.data.count || 0
   } catch (error) {
-    ElMessage.error(t('testcase.fetchListFailed'))
+    if (request === latestListRequest) ElMessage.error(t('testcase.fetchListFailed'))
   } finally {
-    loading.value = false
+    if (request === latestListRequest) loading.value = false
   }
 }
 

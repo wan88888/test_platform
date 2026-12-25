@@ -57,11 +57,11 @@
               <el-icon><View /></el-icon>
               {{ $t('uiAutomation.common.view') }}
             </el-button>
-            <el-button size="small" @click="editProject(row)">
+            <el-button size="small" :disabled="!access.can('ui', row, 'manage')" @click="editProject(row)">
               <el-icon><Edit /></el-icon>
               {{ $t('uiAutomation.common.edit') }}
             </el-button>
-            <el-button size="small" type="danger" @click="deleteProject(row.id)">
+            <el-button size="small" type="danger" :disabled="!access.can('ui', row, 'manage')" @click="deleteProject(row.id)">
               <el-icon><Delete /></el-icon>
               {{ $t('uiAutomation.common.delete') }}
             </el-button>
@@ -208,6 +208,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, reactive, computed, onMounted, nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search, View, Edit, Delete } from '@element-plus/icons-vue'

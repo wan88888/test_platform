@@ -3,7 +3,7 @@
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
+from apps.governance.policy import AdminWrite
 from django.http import HttpResponse
 from django.db import transaction
 import logging
@@ -26,7 +26,7 @@ class AppComponentViewSet(viewsets.ModelViewSet):
     """UI组件定义视图"""
     queryset = AppComponent.objects.all()
     serializer_class = AppComponentSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AdminWrite]
     pagination_class = AppPagination
 
     def get_queryset(self):
@@ -83,7 +83,7 @@ class AppCustomComponentViewSet(viewsets.ModelViewSet):
     """自定义组件视图"""
     queryset = AppCustomComponent.objects.all()
     serializer_class = AppCustomComponentSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AdminWrite]
     pagination_class = AppPagination
 
     def get_queryset(self):
@@ -141,7 +141,7 @@ class AppComponentPackageViewSet(viewsets.ModelViewSet):
     """组件包视图集（用于导入/导出组件定义）"""
     queryset = AppComponentPackage.objects.all()
     serializer_class = AppComponentPackageSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AdminWrite]
     pagination_class = AppPagination
 
     def _parse_manifest(self, request) -> dict:

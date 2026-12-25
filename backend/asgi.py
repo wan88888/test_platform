@@ -41,6 +41,7 @@ class _HttpRouter:
 
 try:
     from channels.auth import AuthMiddlewareStack
+    from channels.security.websocket import AllowedHostsOriginValidator
     from channels.routing import ProtocolTypeRouter, URLRouter
     from apps.app_automation import routing as app_automation_routing
     from apps.perf_testing import routing as perf_testing_routing
@@ -53,9 +54,9 @@ try:
 
     application = ProtocolTypeRouter({
         "http": _HttpRouter(django_asgi_app),
-        "websocket": AuthMiddlewareStack(
+        "websocket": AllowedHostsOriginValidator(AuthMiddlewareStack(
             URLRouter(websocket_urlpatterns)
-        ),
+        )),
     })
     logger.info("ASGI 已启用 WebSocket 支持 (需通过 Daphne 启动)")
 except ImportError:

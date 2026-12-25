@@ -26,7 +26,7 @@
 
         <el-tab-pane :label="$t('project.projectMembers')" name="members">
           <div class="members-section">
-            <el-button type="primary" @click="showAddMemberDialog = true">{{ $t('project.addMember') }}</el-button>
+            <el-button type="primary" :disabled="!access.can('projects', project, 'manage')" @click="$router.push({ path: '/configuration/access', query: { project: 'projects/' + project.id } })">{{ $t('project.addMember') }}</el-button>
             <el-table :data="project?.members || []" style="width: 100%; margin-top: 20px;">
               <el-table-column prop="user.username" :label="$t('project.username')" />
               <el-table-column prop="user.email" :label="$t('project.email')" />
@@ -38,7 +38,7 @@
               </el-table-column>
               <el-table-column :label="$t('project.actions')" width="100">
                 <template #default="{ row }">
-                  <el-button size="small" type="danger" @click="removeMember(row)">{{ $t('common.delete') }}</el-button>
+                  <el-button size="small" type="danger" :disabled="!access.can('projects', project, 'manage')" @click="removeMember(row)">{{ $t('common.delete') }}</el-button>
                 </template>
               </el-table-column>
             </el-table>
@@ -67,6 +67,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -78,7 +80,6 @@ const route = useRoute()
 const { t } = useI18n()
 const project = ref(null)
 const activeTab = ref('info')
-const showAddMemberDialog = ref(false)
 const showAddEnvDialog = ref(false)
 
 const fetchProject = async () => {

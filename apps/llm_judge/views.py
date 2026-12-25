@@ -6,6 +6,7 @@
 - @action 扩展自定义动作
 - DjangoFilterBackend + SearchFilter + 分页
 """
+from apps.governance.policy import AdminWrite
 import logging
 from collections import Counter
 from datetime import timedelta
@@ -42,7 +43,7 @@ class StandardPagination(PageNumberPagination):
 class RubricViewSet(viewsets.ModelViewSet):
     """评分标准 CRUD + 预设模板克隆。"""
     queryset = Rubric.objects.filter(is_active=True).prefetch_related('dimensions', 'rules')
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AdminWrite]
     pagination_class = StandardPagination
     filter_backends = [DjangoFilterBackend, drf_filters.SearchFilter, drf_filters.OrderingFilter]
     filterset_fields = ['domain', 'is_default', 'is_active']
@@ -74,6 +75,10 @@ class RubricViewSet(viewsets.ModelViewSet):
 
 class JudgeRecordViewSet(viewsets.ReadOnlyModelViewSet):
     """评分记录（只读 + 过滤 + 分页）。"""
+    def get_queryset(self):
+        qs = super().get_queryset()
+        return qs if self.request.user.is_superuser else qs.filter(created_by=self.request.user)
+
     queryset = JudgeRecord.objects.select_related('rubric', 'batch').all()
     serializer_class = JudgeRecordSerializer
     permission_classes = [IsAuthenticated]
@@ -87,6 +92,10 @@ class JudgeRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
 class JudgeBatchViewSet(viewsets.ModelViewSet):
     """批量评分批次：创建即异步执行，list/retrieve 查状态和汇总。"""
+    def get_queryset(self):
+        qs = super().get_queryset()
+        return qs if self.request.user.is_superuser else qs.filter(created_by=self.request.user)
+
     queryset = JudgeBatch.objects.select_related('rubric').all()
     serializer_class = JudgeBatchSerializer
     permission_classes = [IsAuthenticated]
@@ -235,7 +244,7 @@ class JudgeBatchViewSet(viewsets.ModelViewSet):
         '''
         from django.db import transaction
         with transaction.atomic():
-            batch = JudgeBatch.objects.select_for_update().filter(pk=pk).first()
+            batch = self.get_queryset().select_for_update().filter(pk=pk).first()
             if not batch:
                 return Response({'error': 'batch not found'}, status=status.HTTP_404_NOT_FOUND)
             if batch.status in ('completed', 'failed'):
@@ -268,7 +277,7 @@ class JudgeBatchViewSet(viewsets.ModelViewSet):
         '''
         from django.db import transaction
         with transaction.atomic():
-            batch = JudgeBatch.objects.select_for_update().filter(pk=pk).first()
+            batch = self.get_queryset().select_for_update().filter(pk=pk).first()
             if not batch:
                 return Response({'error': 'batch not found'}, status=status.HTTP_404_NOT_FOUND)
             if batch.total == 0:
@@ -381,6 +390,8 @@ class DashboardStatsView(APIView):
         start = now - timedelta(days=days)
 
         qs = JudgeRecord.objects.filter(created_at__gte=start)
+        if not request.user.is_superuser:
+            qs = qs.filter(created_by=request.user)
         if rubric_id:
             qs = qs.filter(rubric_id=rubric_id)
 
@@ -427,7 +438,7 @@ class DashboardStatsView(APIView):
 
 class JudgeServiceConfigView(APIView):
     """评分服务配置：连通性测试。"""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AdminWrite]
 
     def get(self, request):
         return Response({
@@ -473,7 +484,7 @@ from .file_parser import detect_and_parse, build_template_bytes
 class KnowledgeBaseViewSet(viewsets.ModelViewSet):
     """知识库 CRUD。"""
     serializer_class = KnowledgeBaseSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AdminWrite]
     pagination_class = StandardPagination
     filter_backends = [DjangoFilterBackend, drf_filters.SearchFilter, drf_filters.OrderingFilter]
     filterset_fields = ['domain', 'is_default', 'is_active']
@@ -583,7 +594,7 @@ class KnowledgeBaseViewSet(viewsets.ModelViewSet):
 
 class KBCompanyViewSet(viewsets.ModelViewSet):
     serializer_class = KBCompanySerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AdminWrite]
     pagination_class = StandardPagination
     filter_backends = [DjangoFilterBackend, drf_filters.SearchFilter]
     filterset_fields = ['kb']
@@ -597,7 +608,7 @@ class KBCompanyViewSet(viewsets.ModelViewSet):
 
 class KBReportPeriodViewSet(viewsets.ModelViewSet):
     serializer_class = KBReportPeriodSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AdminWrite]
     pagination_class = StandardPagination
     filter_backends = [DjangoFilterBackend, drf_filters.SearchFilter]
     filterset_fields = ['kb']
@@ -607,7 +618,7 @@ class KBReportPeriodViewSet(viewsets.ModelViewSet):
 
 class KBMetricViewSet(viewsets.ModelViewSet):
     serializer_class = KBMetricSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AdminWrite]
     pagination_class = StandardPagination
     filter_backends = [DjangoFilterBackend, drf_filters.SearchFilter]
     filterset_fields = ['kb']
@@ -617,7 +628,7 @@ class KBMetricViewSet(viewsets.ModelViewSet):
 
 class KBMetricValueViewSet(viewsets.ModelViewSet):
     serializer_class = KBMetricValueSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AdminWrite]
     pagination_class = StandardPagination
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ['company', 'period', 'metric', 'company__kb']

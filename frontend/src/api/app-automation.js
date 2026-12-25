@@ -65,6 +65,19 @@ export function getDashboardStatistics() {
 /**
  * 获取设备列表
  */
+export async function getDevicePool() {
+  const rows = []
+  for (let page = 1; ; page++) {
+    const { data } = await getDeviceList({ page, page_size: 100 })
+    rows.push(...(data.results || data))
+    if (!data.next) return rows
+  }
+}
+
+export function assignDevice(id, project, cleaned) {
+  return request.post(`/app-automation/devices/${id}/assign/`, { project, cleaned })
+}
+
 export function getDeviceList(params) {
   return request({
     url: '/app-automation/devices/',
@@ -100,7 +113,7 @@ export function deleteDevice(id) {
 export function discoverDevices(params) {
   return request({
     url: '/app-automation/devices/discover/',
-    method: 'get',
+    method: 'post',
     params
   })
 }

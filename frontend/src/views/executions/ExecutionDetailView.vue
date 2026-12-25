@@ -41,7 +41,7 @@
               size="small"
               type="primary"
               :loading="batchRunId === run.id"
-              @click="saveAllInRun(run)">
+              :disabled="!access.can('projects', run.project, 'run')" @click="saveAllInRun(run)">
               {{ $t('execution.batchSaveAll') }} ({{ dirtyCount(run) }})
             </el-button>
           </div>
@@ -102,7 +102,7 @@
           :row-class-name="rowClassName"
           @selection-change="handleSelectionChange"
           :row-key="(row) => row.id">
-          <el-table-column type="selection" width="48" :reserve-selection="true" />
+          <el-table-column type="selection" width="48" :selectable="() => access.can('projects', run.project)" :reserve-selection="true" />
           <el-table-column
             type="index"
             :label="$t('execution.serialNumber')"
@@ -112,7 +112,7 @@
           <el-table-column :label="$t('execution.executionStatus')" width="160">
             <template #default="scope">
               <el-select
-                v-model="scope.row.status"
+                v-model="scope.row.status" :disabled="!access.can('projects', run.project, 'run')"
                 size="small"
                 class="status-select">
                 <el-option :label="$t('execution.untested')" value="untested" />
@@ -126,7 +126,7 @@
           <el-table-column :label="$t('execution.comments')" min-width="250">
             <template #default="scope">
               <el-input
-                v-model="scope.row.comments"
+                v-model="scope.row.comments" :disabled="!access.can('projects', run.project, 'run')"
                 :placeholder="$t('execution.commentsPlaceholder')"
                 type="textarea"
                 :rows="2"
@@ -142,7 +142,7 @@
                   type="primary"
                   :icon="Check"
                   :loading="savingId === scope.row.id"
-                  :disabled="!isRowDirty(scope.row)"
+                  :disabled="!access.can('projects', run.project, 'run') || !isRowDirty(scope.row)"
                   @click="saveRunCase(scope.row, run)">
                   {{ $t('common.save') }}
                 </el-button>
@@ -203,6 +203,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'

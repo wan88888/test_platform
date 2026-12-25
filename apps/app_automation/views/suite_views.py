@@ -1,14 +1,19 @@
 # -*- coding: utf-8 -*-
 """APP测试套件管理视图"""
+from ..device_access import target_device
+from apps.governance.access import scoped
+from apps.governance.policy import ProjectAccessMixin
+from ..task_access import ProjectResourceScope, validate_case_ids, valid_suite_cases
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.filters import SearchFilter
+from django.db.models import Q, F, Prefetch
 from django_filters.rest_framework import DjangoFilterBackend
 import logging
 
-from ..models import AppTestSuite, AppTestSuiteCase, AppTestCase, AppDevice, AppTestExecution
+from ..models import AppTestSuite, AppTestSuiteCase, AppTestCase, AppTestExecution
 from .test_case_views import AppPagination
 from ..serializers import (
     AppTestSuiteSerializer,
@@ -21,7 +26,7 @@ from ..serializers import (
 logger = logging.getLogger(__name__)
 
 
-class AppTestSuiteViewSet(viewsets.ModelViewSet):
+class AppTestSuiteViewSet(ProjectAccessMixin, ProjectResourceScope, viewsets.ModelViewSet):
     """APP测试套件 ViewSet"""
     queryset = AppTestSuite.objects.all()
     permission_classes = [IsAuthenticated]
@@ -29,6 +34,13 @@ class AppTestSuiteViewSet(viewsets.ModelViewSet):
     filter_backends = [DjangoFilterBackend, SearchFilter]
     filterset_fields = ['project']
     search_fields = ['name', 'description']
+
+    def base_queryset(self):
+        links = AppTestSuiteCase.objects.filter(
+            Q(test_case__project_id=F('test_suite__project_id'))
+            | Q(test_case__project=None, test_suite__project=None, test_case__created_by=self.request.user)
+        ).select_related('test_case')
+        return super().base_queryset().prefetch_related(Prefetch('suite_cases', queryset=links))
 
     def get_serializer_class(self):
         if self.action == 'create':
@@ -38,6 +50,8 @@ class AppTestSuiteViewSet(viewsets.ModelViewSet):
         return AppTestSuiteSerializer
 
     def perform_create(self, serializer):
+        validate_case_ids(serializer.validated_data.get('test_case_ids', []),
+                          serializer.validated_data.get('project'), self.request.user)
         serializer.save(created_by=self.request.user)
 
     # ---------- 用例管理 ----------
@@ -46,7 +60,9 @@ class AppTestSuiteViewSet(viewsets.ModelViewSet):
     def test_cases(self, request, pk=None):
         """获取套件中的所有用例（按顺序）"""
         suite = self.get_object()
-        cases = suite.suite_cases.select_related('test_case', 'test_case__app_package').all()
+        cases = suite.suite_cases.filter(test_case__project=suite.project).select_related('test_case', 'test_case__app_package')
+        if suite.project_id is None:
+            cases = cases.filter(test_case__created_by=request.user)
         serializer = AppTestSuiteCaseSerializer(cases, many=True)
         return Response({'success': True, 'data': serializer.data})
 
@@ -61,6 +77,7 @@ class AppTestSuiteViewSet(viewsets.ModelViewSet):
             return Response({'success': False, 'message': '请提供 test_case_id'},
                             status=status.HTTP_400_BAD_REQUEST)
 
+        validate_case_ids([test_case_id], suite.project, request.user)
         # 默认排在最后
         if order is None:
             max_order = suite.suite_cases.order_by('-order').values_list('order', flat=True).first()
@@ -89,6 +106,7 @@ class AppTestSuiteViewSet(viewsets.ModelViewSet):
             return Response({'success': False, 'message': '请提供 test_case_ids'},
                             status=status.HTTP_400_BAD_REQUEST)
 
+        validate_case_ids(test_case_ids, suite.project, request.user)
         max_order = suite.suite_cases.order_by('-order').values_list('order', flat=True).first()
         current_order = (max_order or 0) + 1
 
@@ -157,18 +175,16 @@ class AppTestSuiteViewSet(viewsets.ModelViewSet):
             return Response({'success': False, 'message': '请选择执行设备'},
                             status=status.HTTP_400_BAD_REQUEST)
 
+        if not valid_suite_cases(suite, request.user):
+            return Response({'detail': '套件包含其他项目的用例'}, status=status.HTTP_403_FORBIDDEN)
         # 检查套件是否包含用例
         suite_cases = suite.suite_cases.select_related('test_case').all()
         if not suite_cases.exists():
             return Response({'success': False, 'message': '该套件未包含任何测试用例'},
                             status=status.HTTP_400_BAD_REQUEST)
 
+        device = target_device(request.user, suite.project_id, device_id=device_id)
         try:
-            device = AppDevice.objects.get(device_id=device_id)
-            if device.status == 'locked' and device.locked_by != request.user:
-                return Response({'success': False, 'message': '设备已被其他用户锁定'},
-                                status=status.HTTP_400_BAD_REQUEST)
-
             # 为每个用例创建执行记录
             executions = []
             for sc in suite_cases:
@@ -213,9 +229,6 @@ class AppTestSuiteViewSet(viewsets.ModelViewSet):
                 }
             })
 
-        except AppDevice.DoesNotExist:
-            return Response({'success': False, 'message': '设备不存在'},
-                            status=status.HTTP_404_NOT_FOUND)
         except Exception as e:
             logger.error(f"执行套件失败: {str(e)}", exc_info=True)
             suite.execution_status = 'failed'
@@ -227,6 +240,6 @@ class AppTestSuiteViewSet(viewsets.ModelViewSet):
     def executions(self, request, pk=None):
         """获取套件的执行历史"""
         suite = self.get_object()
-        execs = AppTestExecution.objects.filter(test_suite=suite).order_by('-created_at')[:50]
+        execs = scoped(AppTestExecution.objects.filter(test_suite=suite), request.user).order_by('-created_at')[:50]
         serializer = AppTestExecutionSerializer(execs, many=True)
         return Response({'success': True, 'data': serializer.data})

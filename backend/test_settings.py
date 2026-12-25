@@ -32,3 +32,9 @@ CACHES = {
         'LOCATION': 'test-cache',
     }
 }
+
+# Isolate every test process from developer and production archives.
+import tempfile
+_test_archive = tempfile.TemporaryDirectory()
+AUDIT_STORE_LOCAL = Path(_test_archive.name) / 'ledger'
+AUDIT_STORE_TOKEN = AUDIT_STORE_URL = ''

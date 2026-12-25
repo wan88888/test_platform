@@ -38,8 +38,8 @@
       </el-table-column>
       <el-table-column :label="t('performanceTesting.common.actions')" width="140" fixed="right">
         <template #default="{ row }">
-          <el-button size="small" @click="openEdit(row)">{{ t('performanceTesting.common.edit') }}</el-button>
-          <el-button size="small" type="danger" @click="remove(row)">{{ t('performanceTesting.common.delete') }}</el-button>
+          <el-button size="small" :disabled="!access.can('perf', row, 'manage')" @click="openEdit(row)">{{ t('performanceTesting.common.edit') }}</el-button>
+          <el-button size="small" type="danger" :disabled="!access.can('perf', row, 'manage')" @click="remove(row)">{{ t('performanceTesting.common.delete') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -84,7 +84,9 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { useAccess } from '@/stores/access'
+const access = useAccess()
+import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search } from '@element-plus/icons-vue'
@@ -108,7 +110,6 @@ const saving = ref(false)
 const editingId = ref(null)
 const form = ref({ name: '', description: '', status: 'IN_PROGRESS', member_ids: [] })
 
-const dialogTitle_ = computed(() => dialogTitle.value)
 
 async function load() {
   loading.value = true
@@ -202,8 +203,6 @@ async function loadUsers() {
 }
 
 onMounted(() => { load(); loadUsers() })
-// 暴露给模板（避免未使用告警）
-void dialogTitle_
 </script>
 
 <style lang="scss" scoped>

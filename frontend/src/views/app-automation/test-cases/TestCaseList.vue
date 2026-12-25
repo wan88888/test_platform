@@ -28,7 +28,7 @@
                 clearable
                 filterable
                 style="width: 100%"
-                @change="loadTestCases"
+                @change="form.deviceId = null; loadTestCases()"
               >
                 <el-option
                   v-for="proj in projectList"
@@ -49,11 +49,11 @@
                 :loading="devicesLoading"
               >
                 <el-option
-                  v-for="device in availableDevices"
+                  v-for="device in availableDevices.filter(d => d.project && (!form.projectId || d.project === form.projectId) && access.can('app', d.project, 'run'))"
                   :key="device.id"
-                  :label="`${device.name} (${device.device_id})`"
+                  :label="`${device.project_name} · ${device.name} (${device.device_id})`"
                   :value="device.id"
-                  :disabled="device.status !== 'available' && device.status !== 'online'"
+                  :disabled="device.in_use || (!['available', 'online'].includes(device.status) && !(device.status === 'locked' && device.locked_by === currentUser.user?.id))"
                 />
               </el-select>
             </el-form-item>
@@ -132,13 +132,13 @@
       </el-table-column>
       <el-table-column :label="$t('appAutomation.common.operation')" width="200">
         <template #default="{ row }">
-          <el-button link type="success" size="small" @click="runCase(row)">
+          <el-button link type="success" size="small" :disabled="!row.project || !access.can('app', row.project, 'run')" @click="runCase(row)">
             {{ $t('appAutomation.common.run') }}
           </el-button>
-          <el-button link type="primary" size="small" @click="editCase(row)">
+          <el-button link type="primary" size="small" :disabled="!(!row.project || access.can('app', row.project, 'edit'))" @click="editCase(row)">
             {{ $t('appAutomation.common.edit') }}
           </el-button>
-          <el-button link type="danger" size="small" @click="deleteCase(row)">
+          <el-button link type="danger" size="small" :disabled="!(!row.project || access.can('app', row.project, 'edit'))" @click="deleteCase(row)">
             {{ $t('appAutomation.common.delete') }}
           </el-button>
         </template>
@@ -241,6 +241,10 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+import { useUserStore } from '@/stores/user'
+const currentUser = useUserStore()
+const access = useAccess()
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -257,8 +261,8 @@ import {
   getAppProjects,
   getWsStatus
 } from '@/api/app-automation'
-import { getDeviceList } from '@/api/app-automation'
-import { getExecutionStatusType, getExecutionStatusText, getDisplayStatus, formatDateTime } from '@/utils/app-automation-helpers'
+import { getDevicePool } from '@/api/app-automation'
+import { getDisplayStatus, formatDateTime } from '@/utils/app-automation-helpers'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -311,13 +315,7 @@ const loadProjectList = async () => {
 const loadDevices = async () => {
   devicesLoading.value = true
   try {
-    const res = await getDeviceList({ page_size: 100 })
-    const data = res.data
-    if (data.success !== undefined) {
-      availableDevices.value = data.data?.results || data.data || []
-    } else {
-      availableDevices.value = data.results || data || []
-    }
+    availableDevices.value = await getDevicePool()
   } catch (error) {
     console.error('加载设备失败:', error)
     availableDevices.value = []
@@ -452,6 +450,9 @@ const stopTest = async (execution) => {
 
 // 运行测试用例
 const runCase = async (testCase) => {
+  if (form.value.deviceId && !availableDevices.value.some(d => d.id === form.value.deviceId && d.project === testCase.project)) {
+    return ElMessage.warning('请选择同一项目的设备')
+  }
   if (!form.value.deviceId) {
     ElMessage.warning(t('appAutomation.testCase.pleaseSelectDevice'))
     return
@@ -691,6 +692,10 @@ const batchRun = async () => {
   if (!form.value.deviceId) {
     ElMessage.warning(t('appAutomation.testCase.pleaseSelectDevice'))
     return
+  }
+  const device = availableDevices.value.find(d => d.id === form.value.deviceId)
+  if (!device?.project || selectedCases.value.some(tc => tc.project !== device.project)) {
+    return ElMessage.warning('请选择设备所属项目的用例')
   }
   if (selectedCases.value.length === 0) {
     ElMessage.warning(t('appAutomation.testCase.pleaseSelectAtLeastOneCase'))

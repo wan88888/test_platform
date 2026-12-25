@@ -29,6 +29,8 @@ static_files/img/
 apps/*/migrations/*
 # 使用否定模式，例外地跟踪 __init__.py 文件
 !apps/*/migrations/__init__.py
+!apps/governance/migrations/[0-9]*.py
+!apps/app_automation/migrations/[0-9]*.py
 
 # 忽略 allure-static 下的所有文件（运行时生成）
 media/allure-static/*

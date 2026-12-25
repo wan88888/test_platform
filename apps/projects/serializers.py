@@ -8,8 +8,15 @@ class ProjectSimpleSerializer(serializers.ModelSerializer):
         fields = ('id', 'name')
 
 class ProjectEnvironmentSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        from apps.api_testing.redaction import redact
+        data['variables'] = redact(data['variables'])
+        return data
+
     class Meta:
         model = ProjectEnvironment
+        read_only_fields = ['project']
         fields = '__all__'
 
 class ProjectMemberSerializer(serializers.ModelSerializer):
@@ -34,7 +41,7 @@ class ProjectSerializer(serializers.ModelSerializer):
 class ProjectCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Project
-        fields = ['name', 'description', 'status']
+        fields = ['id', 'name', 'description', 'status']
     
     def create(self, validated_data):
         validated_data['owner'] = self.context['request'].user

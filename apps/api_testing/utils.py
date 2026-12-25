@@ -1,6 +1,10 @@
+from rest_framework.exceptions import PermissionDenied
+from apps.governance.access import allowed
 import json
+import re
 import time
 from django.utils import timezone
+from .redaction import MASK, redact, sensitive
 from .models import RequestHistory
 from .variable_resolver import VariableResolver
 
@@ -134,8 +138,12 @@ def apply_extract_rules(api_request, response, runtime_vars):
                 continue
 
         runtime_vars[name] = value
-        results.append({"name": name, "success": True, "value": value, "error": error})
-    return results
+        # Runtime substitutions need the original value. Diagnostics may use a non-sensitive alias.
+        secret = source == 'cookies' or sensitive(name) or any(
+            sensitive(part) for part in re.findall(r'[\w-]+', path)
+        )
+        results.append({"name": name, "success": True, "value": MASK if secret else value, "error": error})
+    return redact(results)
 
 
 def execute_assertions(response, assertions):
@@ -170,11 +178,13 @@ def execute_assertions(response, assertions):
             elif assertion_type == 'contains':
                 text = response.text or ''
                 pattern = str(expected)
-                actual = text[:200] + '...' if len(text) > 200 else text
+                safe_text = redact(text)
+                actual = safe_text[:200] + '...' if len(safe_text) > 200 else safe_text
                 passed = pattern in str(text)
                 
             elif assertion_type == 'json_path':
                 json_path = assertion.get('json_path', '')
+                result['json_path'] = json_path
                 expected_value = assertion.get('expected')
                 actual = None
                 passed = False
@@ -278,6 +288,7 @@ def execute_assertions(response, assertions):
 
             elif assertion_type == 'header':
                 header_name = assertion.get('header_name', '')
+                result['header_name'] = header_name
                 expected_value = assertion.get('expected_value')
                 actual = response.headers.get(header_name)
                 passed = actual == expected_value
@@ -297,7 +308,21 @@ def execute_assertions(response, assertions):
         
         results.append(result)
     
-    return results
+    return redact(results)
+
+
+def check_environment(environment, user, project_id):
+    if not environment:
+        return
+    if environment.project_id is None:
+        if environment.created_by_id != user.pk:
+            raise PermissionDenied('不能使用他人的个人环境')
+        return
+    if project_id != environment.project_id:
+        raise PermissionDenied('环境与请求项目不匹配')
+    if (redact(environment.variables) != environment.variables and
+            not allowed(user, 'api', 'manage').filter(pk=project_id).exists()):
+        raise PermissionDenied('仅项目负责人或管理员可使用含凭证的共享环境')
 
 
 def describe_assertion_failure(assertion_result):
@@ -323,6 +348,7 @@ def describe_assertion_failure(assertion_result):
 
 def execute_test_suite(test_suite, environment, executed_by):
     """执行测试套件并返回结果"""
+    check_environment(environment, executed_by, test_suite.project_id)
     from .models import TestExecution, RequestHistory
     import requests
     import time
@@ -340,7 +366,7 @@ def execute_test_suite(test_suite, environment, executed_by):
         )
         
         # 获取套件中的请求
-        suite_requests = test_suite.testsuiterequest_set.filter(enabled=True).order_by('order')
+        suite_requests = test_suite.testsuiterequest_set.filter(enabled=True, request__collection__project_id=test_suite.project_id).order_by('order')
         
         execution.total_requests = suite_requests.count()
         execution.save()
@@ -513,7 +539,7 @@ def execute_test_suite(test_suite, environment, executed_by):
             'passed_count': passed_count,
             'failed_count': failed_count,
             'total_count': execution.total_requests,
-            'results': results
+            'results': execution.results
         }
         
     except Exception as e:
@@ -525,6 +551,7 @@ def execute_test_suite(test_suite, environment, executed_by):
 
 def execute_api_request(api_request, environment, executed_by):
     """执行单个API请求并返回结果"""
+    check_environment(environment, executed_by, api_request.collection.project_id if api_request.collection_id else None)
     import requests
     import time
     
@@ -627,11 +654,7 @@ def execute_api_request(api_request, environment, executed_by):
             'status_code': response.status_code,
             'response_time': response_time,
             'assertions_results': assertions_results,
-            'response_data': {
-                'headers': dict(response.headers),
-                'body': response.text,
-                'json': response.json() if response.headers.get('content-type', '').startswith('application/json') else None
-            }
+            'response_data': history.response_data
         }
         
     except Exception as e:

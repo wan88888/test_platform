@@ -1,3 +1,6 @@
+from apps.governance.access import allowed, scoped, as_ids
+from rest_framework.exceptions import ValidationError
+from apps.governance.policy import ProjectAccessMixin
 from rest_framework import viewsets, status
 from rest_framework.response import Response
 from rest_framework.decorators import action
@@ -10,7 +13,7 @@ from .serializers import (TestPlanSerializer, TestRunSerializer, TestRunCaseSeri
                          TestPlanDetailSerializer, TestRunCaseDetailSerializer, 
                          TestRunCaseHistorySerializer)
 
-class TestPlanViewSet(viewsets.ModelViewSet):
+class TestPlanViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """
     测试计划视图集
     """
@@ -36,7 +39,8 @@ class TestPlanViewSet(viewsets.ModelViewSet):
             id__in=testcase_ids,
             project_id__in=valid_project_ids
         ).select_related('project')
-        testcase_map = {testcase.id: testcase for testcase in testcase_queryset}
+        if testcase_queryset.count() != len(testcase_ids):
+            raise ValidationError('用例与项目不匹配')
 
         existing_runs = {test_run.project_id: test_run for test_run in test_plan.test_runs.all()}
 
@@ -84,23 +88,46 @@ class TestPlanViewSet(viewsets.ModelViewSet):
 
             test_run.testcases.set([testcase.id for testcase in run_testcases])
 
+    @transaction.atomic
     def perform_create(self, serializer):
-        # 在创建TestPlan时，设置creator并自动为每个项目创建TestRun和TestRunCase
-        # 获取版本信息
-        version_id = self.request.data.get('version')
-        version = None
-        if version_id:
-            from apps.versions.models import Version
-            try:
-                version = Version.objects.get(id=version_id)
-            except Version.DoesNotExist:
-                pass
-        
-        test_plan = serializer.save(creator=self.request.user, version=version)
+        plan = serializer.save(creator=self.request.user)
+        self._save_links(plan)
 
-        project_ids = self.request.data.get('projects', [])
-        testcase_ids = self.request.data.get('testcases', [])
-        self._sync_test_runs(test_plan, project_ids, testcase_ids)
+    def _save_links(self, plan):
+        data = self.request.data
+        projects = set(plan.projects.values_list('pk', flat=True))
+        if 'projects' in data or 'project_ids' in data:
+            projects = as_ids(data.get('projects', data.get('project_ids')))
+        if not projects:
+            raise ValidationError('请选择项目')
+        if 'version' in data:
+            from apps.versions.models import Version
+            version = None
+            if data['version']:
+                version = scoped(Version.objects.all(), self.request.user).filter(pk__in=as_ids(data['version'])).first()
+                if not version or not projects <= set(version.projects.values_list('pk', flat=True)):
+                    raise ValidationError('版本与项目不匹配')
+            plan.version = version
+            plan.save(update_fields=['version'])
+        if 'projects' in data or 'project_ids' in data or 'testcases' in data:
+            cases = as_ids(data['testcases']) if 'testcases' in data else set(
+                plan.test_runs.filter(project_id__in=projects).values_list('run_cases__testcase_id', flat=True))
+            cases.discard(None)
+            self._sync_test_runs(plan, projects, cases)
+        if 'version' in data or 'name' in data:
+            for run in plan.test_runs.select_related('project'):
+                run.version = plan.version
+                run.name = f"{plan.name} - {run.project.name} Execution"
+                run.save(update_fields=['name', 'version'])
+        if 'assignees' in data:
+            from django.contrib.auth import get_user_model
+            from django.db.models import Q
+            people = as_ids(data['assignees'])
+            valid = get_user_model().objects.filter(
+                Q(owned_projects__in=projects) | Q(joined_projects__in=projects), pk__in=people).distinct()
+            if valid.count() != len(people):
+                raise ValidationError('执行人必须是项目成员')
+            plan.assignees.set(people)
 
     @action(detail=False, methods=['get'])
     def testcases_by_projects(self, request):
@@ -126,7 +153,7 @@ class TestPlanViewSet(viewsets.ModelViewSet):
             
             # 获取指定项目的测试用例
             testcases = TestCase.objects.filter(
-                project_id__in=project_ids,
+                project_id__in=allowed(request.user, 'projects').filter(pk__in=project_ids),
                 status__in=['draft', 'active']  # 包含草稿和激活状态的测试用例
             ).values('id', 'title', 'priority', 'test_type', 'project__name')
             
@@ -145,43 +172,29 @@ class TestPlanViewSet(viewsets.ModelViewSet):
                 'detail': str(e)
             }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+    @transaction.atomic
     def perform_update(self, serializer):
-        # 在更新TestPlan时，处理版本信息
-        version_id = self.request.data.get('version')
-        version = None
-        if version_id:
-            from apps.versions.models import Version
-            try:
-                version = Version.objects.get(id=version_id)
-            except Version.DoesNotExist:
-                pass
-        
-        with transaction.atomic():
-            test_plan = serializer.save(version=version)
-
-            project_ids = self.request.data.get('projects', [])
-            testcase_ids = self.request.data.get('testcases', [])
-            self._sync_test_runs(test_plan, project_ids, testcase_ids)
-
-            assignee_ids = self.request.data.get('assignees', [])
-            if assignee_ids:
-                test_plan.assignees.set(assignee_ids)
-            else:
-                test_plan.assignees.clear()
+        self._save_links(serializer.save())
 
 
-class TestRunViewSet(viewsets.ModelViewSet):
+class TestRunViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """
     测试执行视图集
     """
+    http_method_names = ['get', 'put', 'patch', 'delete', 'head', 'options']
     queryset = TestRun.objects.all().order_by('-created_at')
     serializer_class = TestRunSerializer
 
-class TestRunCaseViewSet(viewsets.ModelViewSet):
+class TestRunCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """
     测试执行用例视图集
     """
+    http_method_names = ['get', 'patch', 'delete', 'head', 'options']
     queryset = TestRunCase.objects.all()
+
+    def partial_update(self, request, *args, **kwargs):
+        return self.update_status(request, pk=kwargs['pk'])
+
     serializer_class = TestRunCaseSerializer
 
     def get_serializer_class(self):
@@ -190,6 +203,7 @@ class TestRunCaseViewSet(viewsets.ModelViewSet):
         return TestRunCaseSerializer
 
     @action(detail=True, methods=['patch'])
+    @transaction.atomic
     def update_status(self, request, pk=None):
         """
         更新单个用例的执行状态，并自动创建历史记录
@@ -199,8 +213,8 @@ class TestRunCaseViewSet(viewsets.ModelViewSet):
         actual_result = request.data.get('actual_result', '')
         comments = request.data.get('comments', '')
         
-        if not new_status:
-            return Response({'error': 'Status is required'}, status=status.HTTP_400_BAD_REQUEST)
+        if new_status not in dict(TestRunCase.STATUS_CHOICES):
+            raise ValidationError({'status': '无效的执行状态'})
         
         # 创建历史记录
         TestRunCaseHistory.objects.create(
@@ -232,7 +246,7 @@ class TestRunCaseViewSet(viewsets.ModelViewSet):
         serializer = TestRunCaseHistorySerializer(history, many=True)
         return Response(serializer.data)
 
-class TestRunCaseHistoryViewSet(viewsets.ReadOnlyModelViewSet):
+class TestRunCaseHistoryViewSet(ProjectAccessMixin, viewsets.ReadOnlyModelViewSet):
     """
     测试执行历史视图集（只读）
     """

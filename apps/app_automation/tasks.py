@@ -2,6 +2,9 @@
 """
 APP自动化测试 Celery 任务
 """
+from .device_access import acquire, release, valid_execution_device
+from apps.governance.access import scoped
+from .task_access import valid_suite_cases
 from celery import shared_task
 from django.utils import timezone
 import logging
@@ -30,7 +33,9 @@ def send_scheduled_task_notification(task_id, success):
         last_result = task.last_result or {}
         result_message = last_result.get('message', '')
         local_run_time = timezone.localtime(task.last_run_time).strftime('%Y-%m-%d %H:%M:%S') if task.last_run_time else '未知'
-        device_name = (task.device.name or task.device.device_id) if task.device else '未指定'
+        device_name = '未指定'
+        if task.device and task.project_id and task.device.project_id == task.project_id:
+            device_name = task.device.name or task.device.device_id
 
         detail_content = (
             f"任务名称: {task.name}\n\n"
@@ -67,7 +72,7 @@ def _send_app_webhook_notification(task, detail_content, status_text):
             is_active=True
         )
     except Exception as e:
-        logger.error(f"获取通知配置失败: {e}")
+        logger.error(f"获取通知配置失败: {type(e).__name__}")
         return
 
     all_bots = []
@@ -109,24 +114,24 @@ def _send_app_webhook_notification(task, detail_content, status_text):
                 task=task, task_name=task.name, task_type=task.task_type,
                 notification_type='task_execution', sender_name='系统Webhook通知',
                 sender_email='system@notification.com',
-                recipient_info=[{'name': bot.get('name', 'Unknown'), 'webhook_url': webhook_url}],
-                webhook_bot_info=bot,
+                recipient_info=[{'name': bot.get('name', 'Unknown')}],
+                webhook_bot_info={k: bot.get(k) for k in ('type', 'bot_type', 'name')},
                 notification_content=json.dumps(message_data, ensure_ascii=False),
                 status=log_status,
-                error_message='' if log_status == 'success' else f'HTTP {resp.status_code}: {resp.text}',
-                response_info={'status_code': resp.status_code, 'response': resp.text[:500]},
+                error_message='' if log_status == 'success' else f'HTTP {resp.status_code}',
+                response_info={'status_code': resp.status_code},
                 sent_at=timezone.now()
             )
         except Exception as e:
-            logger.error(f"发送Webhook失败: {e}")
+            logger.error(f"发送Webhook失败: {type(e).__name__}")
             AppNotificationLog.objects.create(
                 task=task, task_name=task.name, task_type=task.task_type,
                 notification_type='task_execution', sender_name='系统Webhook通知',
                 sender_email='system@notification.com',
                 recipient_info=[{'name': bot.get('name', 'Unknown')}],
-                webhook_bot_info=bot,
+                webhook_bot_info={k: bot.get(k) for k in ('type', 'bot_type', 'name')},
                 notification_content=json.dumps(message_data, ensure_ascii=False),
-                status='failed', error_message=str(e)
+                status='failed', error_message=type(e).__name__
             )
 
 
@@ -200,7 +205,7 @@ def execute_app_test_task(execution_id, package_name: str = None, scheduled_task
         scheduled_task_id: 可选的定时任务 ID（来自定时调度）
     """
     from django.conf import settings
-    from .models import AppTestExecution, AppDevice
+    from .models import AppTestExecution
     from .executors.test_executor import AppTestExecutor
     
     execution = None
@@ -210,8 +215,15 @@ def execute_app_test_task(execution_id, package_name: str = None, scheduled_task
         # 获取执行记录
         execution = AppTestExecution.objects.get(id=execution_id)
         test_case = execution.test_case
-        
-        device = execution.device
+        if not execution.user_id or not scoped(
+                AppTestExecution.objects.filter(pk=execution.pk), execution.user, 'run').exists():
+            raise PermissionError('已无权执行该用例')
+
+        if execution.status != 'pending':
+            return
+        if not valid_execution_device(execution):
+            raise PermissionError('设备不属于当前用例项目')
+        device = acquire(execution.user, test_case.project_id, execution.device_id)
         
         # 更新状态为执行中
         execution.status = 'running'
@@ -221,15 +233,6 @@ def execute_app_test_task(execution_id, package_name: str = None, scheduled_task
         send_execution_update(execution_id, status='running', progress=0, message='任务开始执行')
         
         logger.info(f"开始执行APP测试: {test_case.name}")
-        
-        # 1. 检查并锁定设备
-        if device.status == 'locked' and device.locked_by != execution.user:
-            raise RuntimeError(f"设备 {device.device_id} 已被其他用户锁定")
-        
-        if device.status != 'locked':
-            device.lock(execution.user)
-        
-        logger.info(f"设备已锁定: {device.device_id}")
         
         # 2. 由 pytest + allure 插件执行测试
         # 进度分配：0~10% 环境准备，10~90% 步骤执行（由子进程内回调动态更新），90~100% 报告生成
@@ -246,6 +249,7 @@ def execute_app_test_task(execution_id, package_name: str = None, scheduled_task
         report_result = executor.run_tests(
             test_case_id=test_case.id,
             device_id=device.device_id,
+            lease_id=device.lease_id,
             package_name=final_package_name,
             execution_id=execution_id,
             username=execution.user.username if execution.user else 'unknown',
@@ -253,7 +257,9 @@ def execute_app_test_task(execution_id, package_name: str = None, scheduled_task
         
         # 从数据库重新读取最新进度（子进程中的回调可能已经更新过）
         execution.refresh_from_db()
-        
+        if execution.status == 'stopped':
+            return
+
         if report_result.get('report_path'):
             execution.report_path = report_result['report_path']
             logger.info(f"报告已生成: {report_result['report_path']}")
@@ -322,6 +328,10 @@ def execute_app_test_task(execution_id, package_name: str = None, scheduled_task
         logger.error(f"执行APP测试失败: {str(e)}", exc_info=True)
         
         if execution:
+            if not device:
+                AppTestExecution.objects.filter(pk=execution.pk, status='pending').update(
+                    status='error', result=None, error_message=str(e), finished_at=timezone.now())
+                return
             execution.status = 'error'       # 任务异常（非用例失败）
             execution.result = None           # 没有测试结果
             execution.error_message = str(e)
@@ -348,8 +358,8 @@ def execute_app_test_task(execution_id, package_name: str = None, scheduled_task
     finally:
         # 7. 清理：释放设备
         try:
-            if device and device.locked_by == execution.user:
-                device.unlock()
+            if device:
+                release(device)
                 logger.info(f"设备已释放: {device.device_id}")
         except Exception as e:
             logger.error(f"释放设备失败: {str(e)}")
@@ -366,7 +376,7 @@ def execute_app_suite_task(suite_id, execution_ids, package_name=None, scheduled
         package_name: 可选的应用包名覆盖
         scheduled_task_id: 可选的定时任务 ID
     """
-    from .models import AppTestSuite, AppTestExecution, AppDevice
+    from .models import AppTestSuite, AppTestExecution
     from .executors.test_executor import AppTestExecutor
 
     suite = None
@@ -389,15 +399,21 @@ def execute_app_suite_task(suite_id, execution_ids, package_name=None, scheduled
             logger.error(f"套件 {suite_id} 未找到执行记录")
             return
 
-        device = executions[0].device
         user = executions[0].user
-
-        # 锁定设备
-        if device.status != 'locked':
-            device.lock(user)
+        rows = AppTestExecution.objects.filter(pk__in=execution_ids, user=user,
+                                               test_suite=suite, device=executions[0].device)
+        if (not user or scoped(rows.filter(status='pending'), user, 'run').count() != len(execution_ids)
+                or any(not valid_execution_device(e) or e.test_case.project_id != suite.project_id for e in executions)
+                or not valid_suite_cases(suite, user)):
+            raise PermissionError('已无权执行该套件')
+        device = acquire(user, suite.project_id, executions[0].device_id)
         logger.info(f"套件执行开始: {suite.name}, 设备: {device.device_id}, 共 {len(executions)} 个用例")
 
         for idx, execution in enumerate(executions):
+            if not scoped(rows.filter(pk=execution.pk, status='pending', device__lease_id=device.lease_id,
+                                      device__project_id=suite.project_id, test_case__project_id=suite.project_id),
+                          user, 'run').exists():
+                raise PermissionError('执行权限或设备分配已变化')
             test_case = execution.test_case
             if not test_case:
                 execution.status = 'error'
@@ -436,12 +452,20 @@ def execute_app_suite_task(suite_id, execution_ids, package_name=None, scheduled
                 report_result = executor.run_tests(
                     test_case_id=test_case.id,
                     device_id=device.device_id,
+                    lease_id=device.lease_id,
                     package_name=final_pkg,
                     execution_id=execution.id,
                     username=execution.user.username if execution.user else 'unknown',
                 )
 
                 execution.refresh_from_db()
+                if execution.status == 'stopped':
+                    AppTestExecution.objects.filter(test_suite=suite, pk__in=execution_ids, status='pending').update(
+                        status='stopped', finished_at=timezone.now())
+                    suite.execution_status = 'error'
+                    suite.execution_result = None
+                    suite.save(update_fields=['execution_status', 'execution_result'])
+                    return
 
                 if report_result.get('report_path'):
                     execution.report_path = report_result['report_path']
@@ -538,6 +562,8 @@ def execute_app_suite_task(suite_id, execution_ids, package_name=None, scheduled
     except Exception as e:
         logger.error(f"执行套件失败: {str(e)}", exc_info=True)
         if suite:
+            AppTestExecution.objects.filter(test_suite=suite, pk__in=execution_ids, status='pending').update(
+                status='error', result=None, error_message=str(e), finished_at=timezone.now())
             suite.execution_status = 'error'
             suite.execution_result = None
             suite.failed_count = failed
@@ -548,10 +574,7 @@ def execute_app_suite_task(suite_id, execution_ids, package_name=None, scheduled
         # 释放设备
         try:
             if device:
-                device.refresh_from_db()
-                if device.status == 'locked':
-                    device.unlock()
-                    logger.info(f"设备已释放: {device.device_id}")
+                release(device)
         except Exception as e:
             logger.error(f"释放设备失败: {str(e)}")
 
@@ -564,13 +587,14 @@ def check_and_release_expired_devices():
     from .models import AppDevice
     
     try:
-        devices = AppDevice.objects.filter(status='locked')
+        devices = AppDevice.objects.filter(status='locked', lease_id=None)
         released_count = 0
         
         for device in devices:
             if device.is_lock_expired():
-                device.unlock()
-                released_count += 1
+                released_count += AppDevice.objects.filter(pk=device.pk, lease_id=None, status='locked',
+                                                            locked_at=device.locked_at).update(
+                    locked_by=None, locked_at=None, status='available', updated_at=timezone.now())
                 logger.info(f"释放过期锁定的设备: {device.device_id}")
         
         logger.info(f"检查设备锁定完成，释放 {released_count} 个设备")

@@ -20,7 +20,7 @@ User = get_user_model()
 class McpRestBase(TestCase):
     def setUp(self):
         self.admin = User.objects.create(
-            username='mcp_admin', email='admin@a.com', is_staff=True)
+            username='mcp_admin', email='admin@a.com', is_staff=True, is_superuser=True)
         self.user = User.objects.create(username='mcp_rest_user', email='r@a.com')
         self.project = Project.objects.create(name='REST 项目', owner=self.user)
         self.client = APIClient()

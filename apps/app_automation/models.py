@@ -77,6 +77,9 @@ class AppDevice(models.Model):
         ('real_device', '真实设备'),
     ]
     
+    project = models.ForeignKey(AppProject, null=True, blank=True, on_delete=models.PROTECT,
+                                related_name='devices', verbose_name='所属项目')
+    lease_id = models.UUIDField(null=True, editable=False)
     device_id = models.CharField(max_length=255, unique=True, verbose_name='设备序列号')
     name = models.CharField(max_length=255, blank=True, default='', verbose_name='设备名称')
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=DeviceStatus.OFFLINE, verbose_name='状态')
@@ -641,7 +644,9 @@ class AppTestExecution(models.Model):
     @property
     def device_name(self):
         """设备名称"""
-        return self.device.device_id if self.device else ''
+        if self.device and self.device.project_id and self.test_case and self.test_case.project_id == self.device.project_id:
+            return self.device.device_id
+        return ''
     
     @property
     def user_name(self):

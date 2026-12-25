@@ -53,11 +53,11 @@
         <el-form :model="formData" ref="formRef" label-width="110px" size="small">
           <!-- 设备选择和截图 -->
           <el-form-item :label="$t('appAutomation.element.capture.selectDevice')">
-            <el-select v-model="selectedDevice" :placeholder="$t('appAutomation.element.capture.selectDevicePlaceholder')" style="width: 100%" :loading="devicesLoading">
+            <el-select v-model="selectedDevice" :disabled="capturing" @change="selectDevice" :placeholder="$t('appAutomation.element.capture.selectDevicePlaceholder')" style="width: 100%" :loading="devicesLoading">
               <el-option
                 v-for="device in devices"
                 :key="device.id"
-                :label="device.device_id"
+                :label="`${device.project_name} · ${device.device_id}`"
                 :value="device.id"
               />
             </el-select>
@@ -87,7 +87,7 @@
 
           <!-- 所属项目 -->
           <el-form-item :label="$t('appAutomation.element.capture.project')">
-            <el-select v-model="formData.project" :placeholder="$t('appAutomation.common.selectProject')" clearable filterable style="width: 100%">
+            <el-select v-model="formData.project" :disabled="!!selectedDevice" :placeholder="$t('appAutomation.common.selectProject')" clearable filterable style="width: 100%">
               <el-option v-for="p in projectList" :key="p.id" :label="p.name" :value="p.id" />
             </el-select>
           </el-form-item>
@@ -239,7 +239,7 @@ interface ProjectItem {
 }
 import { FolderOpened, Plus, Delete } from '@element-plus/icons-vue'
 import {
-  getDeviceList,
+  getDevicePool,
   captureDeviceScreenshot,
   uploadAppElementImage,
   createAppElement,
@@ -270,9 +270,11 @@ const imageWrapper = ref(null)
 const submitting = ref(false)
 
 // 设备相关
-const devices = ref([])
+import { useAccess } from '@/stores/access'
+const access = useAccess()
+const devices = ref<Array<{ id: number; project: number; project_name: string; device_id: string }>>([])
 const devicesLoading = ref(false)
-const selectedDevice = ref(null)
+const selectedDevice = ref<number | null>(null)
 const capturing = ref(false)
 const capturedImage = ref('')
 
@@ -293,7 +295,7 @@ const formData = reactive({
   name: '',
   element_type: 'image',
   image_category: 'common',
-  project: null,
+  project: null as number | null,
   tags: [],
   config: {
     image_threshold: 0.7,
@@ -375,8 +377,7 @@ const canSave = computed(() => {
 const loadDevices = async () => {
   devicesLoading.value = true
   try {
-    const { data } = await getDeviceList()
-    devices.value = data.results || []
+    devices.value = (await getDevicePool()).filter(d => d.project && access.can('app', d.project, 'run'))
   } catch (error) {
     console.error('加载设备列表失败:', error)
     ElMessage.error(t('appAutomation.element.capture.messages.loadDevicesFailed'))
@@ -386,6 +387,12 @@ const loadDevices = async () => {
 }
 
 // 从设备截图
+function selectDevice(id: number) {
+  formData.project = devices.value.find(d => d.id === id)?.project ?? null
+  capturedImage.value = ''
+  clearSelection()
+}
+
 const captureScreen = async () => {
   if (!selectedDevice.value) {
     ElMessage.warning(t('appAutomation.element.capture.messages.selectDeviceRequired'))
@@ -394,7 +401,9 @@ const captureScreen = async () => {
 
   capturing.value = true
   try {
-    const { data } = await captureDeviceScreenshot(selectedDevice.value)
+    const id = selectedDevice.value
+    const { data } = await captureDeviceScreenshot(id)
+    if (id !== selectedDevice.value) return
 
     if (data.success && data.data) {
       capturedImage.value = data.data.content || data.content || ''
@@ -769,6 +778,7 @@ const base64ToBlob = (base64, type = 'image/png') => {
 }
 
 const handleClose = () => {
+  selectedDevice.value = null
   emit('update:modelValue', false)
   Object.assign(formData, {
     name: '',

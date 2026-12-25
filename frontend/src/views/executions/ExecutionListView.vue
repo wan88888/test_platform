@@ -43,7 +43,7 @@
       style="width: 100%"
       v-loading="loading"
       @selection-change="handleSelectionChange">
-      <el-table-column type="selection" width="55" />
+      <el-table-column type="selection" width="55" :selectable="row => access.can('projects', row.project_ids)" />
       <el-table-column
         type="index"
         :label="$t('execution.serialNumber')"
@@ -83,13 +83,13 @@
           <el-button size="small" type="primary" @click="viewPlan(scope.row.id)">
             {{ $t('execution.viewExecution') }}
           </el-button>
-          <el-button size="small" type="warning" @click="editPlan(scope.row)">
+          <el-button size="small" type="warning" :disabled="!access.can('projects', scope.row.project_ids, 'edit')" @click="editPlan(scope.row)">
             {{ $t('common.edit') }}
           </el-button>
           <el-button
             size="small"
             :type="scope.row.is_active ? 'danger' : 'success'"
-            @click="togglePlanStatus(scope.row)">
+            :disabled="!access.can('projects', scope.row.project_ids, 'edit')" @click="togglePlanStatus(scope.row)">
             {{ scope.row.is_active ? $t('execution.closePlan') : $t('execution.activatePlan') }}
           </el-button>
         </template>
@@ -336,6 +336,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, reactive, onMounted, watch, computed, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -652,11 +654,7 @@ const editPlan = async (plan) => {
       id: planDetail.id,
       name: planDetail.name,
       description: planDetail.description || '',
-      projects: planDetail.projects?.map(p => {
-        // 如果是字符串，需要找到对应的项目ID
-        const project = projects.value.find(proj => proj.name === p)
-        return project ? project.id : p
-      }) || [],
+      projects: planDetail.project_ids || [],
       version: planDetail.version ? versions.value.find(v => v.name === planDetail.version)?.id : null,
       testcases: planDetail.testcases?.map(tc => tc.id) || [],
       assignees: planDetail.assignees || [],

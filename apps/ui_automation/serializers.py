@@ -837,6 +837,10 @@ class AIExecutionRecordSerializer(serializers.ModelSerializer):
 
 
 class UiNotificationLogSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        from apps.api_testing.redaction import redact
+        return redact(super().to_representation(instance))
+
     """UI通知日志序列化器"""
     recipient_names = serializers.SerializerMethodField()
     status_display = serializers.CharField(source='get_status_display', read_only=True)
@@ -909,6 +913,15 @@ class UiNotificationLogSerializer(serializers.ModelSerializer):
 
 class UiTaskNotificationSettingSerializer(serializers.ModelSerializer):
     """UI任务通知设置序列化器"""
+    def to_representation(self, instance):
+        from apps.api_testing.redaction import redact
+        return redact(super().to_representation(instance))
+
+    def validate_custom_webhook_bots(self, value):
+        from apps.api_testing.redaction import restore_masked
+        return restore_masked(value, self.instance.custom_webhook_bots if self.instance else {})
+
+
     notification_type_display = serializers.CharField(source='get_notification_type_display', read_only=True)
     notification_config_name = serializers.CharField(source='notification_config.name', read_only=True)
     active_types = serializers.SerializerMethodField()

@@ -269,6 +269,8 @@ def callback(request):
                 save_grant(user, document_grant, required_scopes=attempt.document_scopes or None)
             except FeishuDocumentError as exc:
                 raise FeishuLoginError(str(exc), exc.status) from None
+        from django.contrib.auth import login
+        login(request, user)
         refresh = RefreshToken.for_user(user)
         user.last_login = now
         user.save(update_fields=['last_login'])

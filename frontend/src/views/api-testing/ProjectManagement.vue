@@ -38,9 +38,9 @@
       </el-table-column>
       <el-table-column :label="$t('apiTesting.common.operation')" width="200">
         <template #default="scope">
-          <el-button link type="primary" @click="editProject(scope.row)">{{ $t('apiTesting.common.edit') }}</el-button>
+          <el-button link type="primary" :disabled="!access.can('api', scope.row, 'manage')" @click="editProject(scope.row)">{{ $t('apiTesting.common.edit') }}</el-button>
           <el-button link type="primary" @click="viewProject(scope.row)">{{ $t('apiTesting.common.view') }}</el-button>
-          <el-button link type="danger" @click="deleteProject(scope.row)">{{ $t('apiTesting.common.delete') }}</el-button>
+          <el-button link type="danger" :disabled="!access.can('api', scope.row, 'manage')" @click="deleteProject(scope.row)">{{ $t('apiTesting.common.delete') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -194,13 +194,15 @@
 
       <template #footer>
         <el-button @click="showViewDialog = false">{{ $t('apiTesting.common.close') }}</el-button>
-        <el-button type="primary" @click="editProject(viewedProject)">{{ $t('apiTesting.common.edit') }}</el-button>
+        <el-button type="primary" :disabled="!access.can('api', viewedProject, 'manage')" @click="editProject(viewedProject)">{{ $t('apiTesting.common.edit') }}</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, ElDescriptions, ElDescriptionsItem } from 'element-plus'
 import { useI18n } from 'vue-i18n'

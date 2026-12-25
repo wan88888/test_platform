@@ -43,6 +43,7 @@ class AppTestExecutor:
         test_case_id: int,
         device_id: str,
         package_name: str,
+        lease_id,
         execution_id: Optional[int] = None,
         username: Optional[str] = None,
     ) -> Dict[str, Any]:
@@ -70,7 +71,9 @@ class AppTestExecutor:
             # 准备环境变量
             env = os.environ.copy()
             env['PYTHONPATH'] = self._build_pythonpath()
-            env['DJANGO_SETTINGS_MODULE'] = 'backend.settings'
+            env.setdefault('DJANGO_SETTINGS_MODULE', 'backend.settings')
+            env.pop('AUDIT_STORE_TOKEN', None)
+            env['APP_DEVICE_LEASE'] = str(lease_id)
             # 强制子进程使用 UTF-8，避免 Windows 下 gbk 解码错误
             env['PYTHONUTF8'] = '1'
             env['PYTHONIOENCODING'] = 'utf-8'
@@ -91,7 +94,7 @@ class AppTestExecutor:
             # 构建 pytest 参数
             pytest_args = [
                 sys.executable, '-m', 'pytest',
-                'apps/app_automation/tests/',  # 测试目录
+                'apps/app_automation/tests/test_app_flow.py::TestAppFlow::test_execute_ui_flow',
                 '-s', '-v',
                 '--alluredir', allure_results_dir,
                 '--tb=short',

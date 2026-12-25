@@ -45,16 +45,16 @@
                 <p class="case-description">{{ testCase.description || t('uiAutomation.testCase.noDescription') }}</p>
               </div>
               <div class="case-actions">
-                <el-button size="small" text @click.stop="runTestCase(testCase)">
+                <el-button size="small" text :disabled="!access.can('ui', testCase.project, 'run')" @click.stop="runTestCase(testCase)">
                   <el-icon><CaretRight /></el-icon>
                 </el-button>
-                <el-button size="small" text @click.stop="editTestCase(testCase)">
+                <el-button size="small" text :disabled="!access.can('ui', testCase.project, 'edit')" @click.stop="editTestCase(testCase)">
                   <el-icon><Edit /></el-icon>
                 </el-button>
-                <el-button size="small" text @click.stop="copyTestCase(testCase)">
+                <el-button size="small" text :disabled="!access.can('ui', testCase.project, 'edit')" @click.stop="copyTestCase(testCase)">
                   <el-icon><CopyDocument /></el-icon>
                 </el-button>
-                <el-button size="small" text type="danger" @click.stop="deleteTestCase(testCase)">
+                <el-button size="small" text type="danger" :disabled="!access.can('ui', testCase.project, 'edit')" @click.stop="deleteTestCase(testCase)">
                   <el-icon><Delete /></el-icon>
                 </el-button>
               </div>
@@ -74,11 +74,11 @@
           <div class="detail-header">
             <h3>{{ selectedTestCase.name }}</h3>
             <div class="detail-actions">
-              <el-button size="small" @click="addStep">
+              <el-button size="small" :disabled="!access.can('ui', selectedTestCase?.project, 'edit')" @click="addStep">
                 <el-icon><Plus /></el-icon>
                 {{ t('uiAutomation.testCase.addStep') }}
               </el-button>
-              <el-button size="small" type="primary" @click="saveTestCase">
+              <el-button size="small" type="primary" :disabled="!access.can('ui', selectedTestCase?.project, 'edit')" @click="saveTestCase">
                 <el-icon><Check /></el-icon>
                 {{ t('uiAutomation.testCase.saveTestCase') }}
               </el-button>
@@ -96,7 +96,7 @@
                 <el-option :label="t('uiAutomation.testCase.headedMode')" :value="false" />
                 <el-option :label="t('uiAutomation.testCase.headlessMode')" :value="true" />
               </el-select>
-              <el-button size="small" type="success" @click="runTestCase(selectedTestCase)" :loading="isRunning">
+              <el-button size="small" type="success" :disabled="!access.can('ui', selectedTestCase?.project, 'run')" @click="runTestCase(selectedTestCase)" :loading="isRunning">
                 <el-icon v-if="!isRunning"><CaretRight /></el-icon>
                 {{ isRunning ? t('uiAutomation.testCase.running') : t('uiAutomation.testCase.runLabel') }}
               </el-button>
@@ -108,7 +108,7 @@
                 size="small"
                 v-if="executionResult && !showSteps"
                 type="success"
-                @click="runTestCase(selectedTestCase)"
+                :disabled="!access.can('ui', selectedTestCase?.project, 'run')" @click="runTestCase(selectedTestCase)"
                 :loading="isRunning"
               >
                 <el-icon v-if="!isRunning"><Refresh /></el-icon>
@@ -483,7 +483,7 @@
               <el-table-column prop="syntax" :label="t('uiAutomation.testCase.syntax')" min-width="200" show-overflow-tooltip />
               <el-table-column prop="example" :label="t('uiAutomation.testCase.example')" min-width="200" show-overflow-tooltip />
               <el-table-column :label="t('uiAutomation.testCase.operation')" width="80" fixed="right">
-                <template #default="{ row }">
+                <template #default>
                   <el-button link type="primary" size="small">{{ t('uiAutomation.testCase.insert') }}</el-button>
                 </template>
               </el-table-column>
@@ -501,6 +501,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {

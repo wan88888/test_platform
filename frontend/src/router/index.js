@@ -420,6 +420,11 @@ const routes = [
                         redirect: 'ai-model'
                     },
                     {
+                        path: 'access',
+                        name: 'ProjectAccess',
+                        component: () => import('@/views/configuration/ProjectAccess.vue')
+                    },
+                    {
                         path: 'ai-model',
                         name: 'ConfigAIModel',
                         component: () => import('@/views/requirement-analysis/AIModelConfig.vue')

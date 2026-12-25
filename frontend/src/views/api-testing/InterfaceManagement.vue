@@ -186,7 +186,7 @@
               <el-button
                 v-if="!selectedRequest || !selectedRequest.request_type || selectedRequest.request_type !== 'WEBSOCKET'"
                 type="primary"
-                @click="sendRequest"
+                :disabled="!!selectedProject && !access.can('api', selectedProject, 'run')" @click="sendRequest"
                 :loading="sending"
                 class="send-button"
               >
@@ -202,7 +202,7 @@
                 class="name-input"
               />
               <div class="action-buttons">
-                <el-button size="small" @click="saveRequest" :loading="saving" ref="saveButtonRef">
+                <el-button size="small" :disabled="!!selectedProject && !access.can('api', selectedProject)" @click="saveRequest" :loading="saving" ref="saveButtonRef">
                   {{ $t('apiTesting.common.save') }}
                 </el-button>
                 <el-dropdown split-button type="default" size="small" @click="importCurl">
@@ -1036,7 +1036,7 @@
               <el-table-column prop="syntax" :label="$t('apiTesting.interface.syntax')" min-width="200" show-overflow-tooltip />
               <el-table-column prop="example" :label="$t('apiTesting.interface.example')" min-width="200" show-overflow-tooltip />
               <el-table-column :label="$t('apiTesting.interface.operation')" width="80" fixed="right">
-                <template #default="{ row }">
+                <template #default>
                   <el-button link type="primary" size="small">{{ $t('apiTesting.interface.insert') }}</el-button>
                 </template>
               </el-table-column>
@@ -1119,6 +1119,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Folder, Document, MagicStick, Search, Close, CopyDocument, Delete } from '@element-plus/icons-vue'

@@ -24,7 +24,7 @@ settings.CHANNEL_LAYERS = {
 
 from django.contrib.auth.models import AnonymousUser  # noqa: E402
 from unittest import IsolatedAsyncioTestCase  # noqa: E402
-from unittest.mock import AsyncMock  # noqa: E402
+from unittest.mock import AsyncMock, patch, Mock  # noqa: E402
 
 from apps.perf_testing.consumers import PerfExecutionConsumer  # noqa: E402
 
@@ -61,7 +61,21 @@ class TestPerfExecutionConsumerAuth(IsolatedAsyncioTestCase):
         c.close.assert_awaited_once()
         c.accept.assert_not_awaited()
 
-    async def test_authenticated_user_is_accepted(self):
+    @patch('apps.perf_testing.consumers.can_subscribe', new_callable=AsyncMock, return_value=False)
+    async def test_non_member_is_rejected(self, check):
+        c = _make_consumer(user=_FakeAuthUser())
+        await c.connect()
+        c.accept.assert_not_awaited()
+        check.assert_awaited_once()
+
+    async def test_token_for_another_execution_is_rejected(self):
+        c = _make_consumer(query_string=b'token=abc123')
+        c._lookup_by_token = AsyncMock(return_value=Mock(pk=2))
+        await c.connect()
+        c.accept.assert_not_awaited()
+
+    @patch('apps.perf_testing.consumers.can_subscribe', new_callable=AsyncMock, return_value=True)
+    async def test_authenticated_user_is_accepted(self, check):
         c = _make_consumer(user=_FakeAuthUser())
         c._current_state = AsyncMock(return_value={'status': 'RUNNING'})
         await c.connect()
@@ -70,7 +84,7 @@ class TestPerfExecutionConsumerAuth(IsolatedAsyncioTestCase):
         c.close.assert_not_awaited()
 
     async def test_anonymous_with_valid_share_token_is_accepted(self):
-        fake_exec = object()
+        fake_exec = Mock(pk=1)
         c = _make_consumer(user=AnonymousUser(), query_string=b'token=abc123')
         c._lookup_by_token = AsyncMock(return_value=fake_exec)
         c._current_state = AsyncMock(return_value={'status': 'RUNNING'})

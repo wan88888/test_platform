@@ -8,6 +8,7 @@
                     size="small"
                     :icon="Check"
                     :loading="saving"
+                    :disabled="!!sceneForm.project && !access.can('app', sceneForm.project)"
                     @click="saveScene"
                 >
                     {{ $t('appAutomation.sceneBuilder.header.saveCase') }}
@@ -133,10 +134,10 @@
             <el-col :span="6">
                 <el-card class="palette-card" shadow="never">
                     <template #header>
-                        <div class="card-title">
+                        <div class="card-title palette-header">
                             <span>{{ $t('appAutomation.sceneBuilder.palette.title') }}</span>
                             <div class="palette-toolbar">
-                                <el-button type="primary" size="small" :icon="Upload" @click="openPackageDialog">
+                                <el-button type="primary" size="small" :icon="Upload" :disabled="!access.systemAdmin" @click="openPackageDialog">
                                     {{ $t('appAutomation.sceneBuilder.palette.importPackage') }}
                                 </el-button>
                                 <el-button type="success" size="small" :icon="Download" @click="openExportDialog">
@@ -222,7 +223,7 @@
                                 type="primary"
                                 size="small"
                                 :icon="FolderAdd"
-                                :disabled="scenarioSteps.length === 0"
+                                :disabled="!access.systemAdmin || scenarioSteps.length === 0"
                                 @click="openCustomComponentDialog"
                             >
                                 {{ $t('appAutomation.sceneBuilder.steps.saveAsCustomComponent') }}
@@ -899,6 +900,8 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
+const access = useAccess()
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -2929,6 +2932,26 @@ defineExpose({
     display: flex;
     align-items: center;
     justify-content: space-between;
+}
+
+.palette-header {
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.palette-header > span {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.palette-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.palette-toolbar .el-button {
+    margin: 0;
 }
 
 .scene-variables {

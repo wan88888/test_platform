@@ -1,3 +1,6 @@
+from apps.governance.access import mark, require, ASSIGNABLE
+from apps.governance.access import allowed
+from apps.governance.policy import ProjectAccessMixin
 from rest_framework import generics, permissions, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
@@ -7,7 +10,7 @@ from django.db import models
 from .models import Project, ProjectMember, ProjectEnvironment
 from .serializers import ProjectSerializer, ProjectCreateSerializer, ProjectMemberSerializer, ProjectEnvironmentSerializer
 
-class ProjectListCreateView(generics.ListCreateAPIView):
+class ProjectListCreateView(ProjectAccessMixin, generics.ListCreateAPIView):
     queryset = Project.objects.all()
     permission_classes = [permissions.IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
@@ -21,21 +24,19 @@ class ProjectListCreateView(generics.ListCreateAPIView):
             return ProjectCreateSerializer
         return ProjectSerializer
     
-    def get_queryset(self):
+    def base_queryset(self):
         # 默认只显示用户参与的项目或自己创建的项目
         user = self.request.user
-        return Project.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        return allowed(user, 'projects')
 
 @api_view(['GET'])
 @permission_classes([permissions.IsAuthenticated])
 def get_all_projects(request):
     """获取所有项目列表，用于下拉选择等场景"""
-    projects = Project.objects.all().values('id', 'name', 'description', 'status')
+    projects = allowed(request.user, 'projects').values('id', 'name', 'description', 'status')
     return Response(list(projects))
 
-class ProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
+class ProjectDetailView(ProjectAccessMixin, generics.RetrieveUpdateDestroyAPIView):
     queryset = Project.objects.all()
     serializer_class = ProjectSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -44,12 +45,18 @@ class ProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
 @permission_classes([permissions.IsAuthenticated])
 def add_project_member(request, project_id):
     try:
-        project = Project.objects.get(id=project_id)
-        if project.owner != request.user:
-            return Response({'error': '无权限添加成员'}, status=status.HTTP_403_FORBIDDEN)
-        
+        project = allowed(request.user, 'projects').get(id=project_id)
+        require(request, 'projects', {project_id}, 'manage')
         serializer = ProjectMemberSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        uid = serializer.validated_data['user_id']
+        role = serializer.validated_data.get('role', 'tester')
+        from django.contrib.auth import get_user_model
+        if (role not in ASSIGNABLE or uid == project.owner_id or
+                not get_user_model().objects.filter(pk=uid, is_active=True).exists() or
+                project.members.filter(pk=uid).exists()):
+            return Response({'error': '用户或角色无效，或成员已存在'}, status=400)
+        mark(request, 'projects', {project_id}, user_id=uid, role=role)
         serializer.save(project=project)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
     except Project.DoesNotExist:
@@ -60,12 +67,7 @@ def add_project_member(request, project_id):
 def get_project_members(request, project_id):
     """获取项目成员列表"""
     try:
-        project = Project.objects.get(id=project_id)
-        
-        # 检查用户是否有权限查看项目成员
-        if not (project.owner == request.user or 
-                ProjectMember.objects.filter(project=project, user=request.user).exists()):
-            return Response({'error': '无权限查看项目成员'}, status=status.HTTP_403_FORBIDDEN)
+        project = allowed(request.user, 'projects').get(id=project_id)
         
         # 获取项目成员，包括项目所有者
         members = []
@@ -81,10 +83,11 @@ def get_project_members(request, project_id):
         })
         
         # 添加项目成员
-        project_members = ProjectMember.objects.filter(project=project).select_related('user')
+        project_members = ProjectMember.objects.filter(project=project).exclude(user=project.owner).select_related('user')
         for member in project_members:
             members.append({
                 'id': member.user.id,
+                'membership_id': member.id,
                 'username': member.user.username,
                 'email': member.user.email,
                 'first_name': member.user.first_name,
@@ -100,21 +103,22 @@ def get_project_members(request, project_id):
 @permission_classes([permissions.IsAuthenticated])
 def remove_project_member(request, project_id, member_id):
     try:
-        project = Project.objects.get(id=project_id)
-        if project.owner != request.user:
-            return Response({'error': '无权限删除成员'}, status=status.HTTP_403_FORBIDDEN)
-        
+        project = allowed(request.user, 'projects').get(id=project_id)
+        require(request, 'projects', {project_id}, 'manage')
         member = ProjectMember.objects.get(id=member_id, project=project)
+        if member.user_id == project.owner_id:
+            return Response({'error': '不能移除负责人'}, status=400)
+        mark(request, 'projects', {project_id}, user_id=member.user_id, previous_role=member.role)
         member.delete()
         return Response({'message': '成员删除成功'})
     except (Project.DoesNotExist, ProjectMember.DoesNotExist):
         return Response({'error': '项目或成员不存在'}, status=status.HTTP_404_NOT_FOUND)
 
-class ProjectEnvironmentListCreateView(generics.ListCreateAPIView):
+class ProjectEnvironmentListCreateView(ProjectAccessMixin, generics.ListCreateAPIView):
     serializer_class = ProjectEnvironmentSerializer
     permission_classes = [permissions.IsAuthenticated]
     
-    def get_queryset(self):
+    def base_queryset(self):
         project_id = self.kwargs['project_id']
         return ProjectEnvironment.objects.filter(project_id=project_id)
     

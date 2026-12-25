@@ -35,8 +35,8 @@
       <div class="user-profile">
         <el-dropdown trigger="click" @command="handleCommand">
           <div class="user-info">
-            <el-avatar :size="32" :icon="UserFilled" />
-            <span class="username">{{ userStore.user?.username || $t('assistant.user') }}</span>
+            <el-avatar :size="32" :src="userStore.avatarUrl" :icon="UserFilled" />
+            <span class="username" :title="userStore.displayName">{{ userStore.displayName || $t('assistant.user') }}</span>
             <el-icon class="el-icon--right"><ArrowDown /></el-icon>
           </div>
           <template #dropdown>
@@ -106,7 +106,7 @@
             :class="['message-row', message.role]"
           >
             <div class="avatar">
-              <el-avatar v-if="message.role === 'user'" :size="36" :icon="User" class="user-avatar" />
+              <el-avatar v-if="message.role === 'user'" :size="36" :src="userStore.avatarUrl" :icon="User" class="user-avatar" />
               <el-avatar v-else :size="36" :icon="Cpu" class="ai-avatar" />
             </div>
             <div class="message-bubble">
@@ -516,9 +516,17 @@ onMounted(() => {
   .user-profile {
     padding: 16px;
     border-top: 1px solid #1f1f1f;
+
+    .el-dropdown {
+      width: 100%;
+      min-width: 0;
+    }
     
     .user-info {
       display: flex;
+      width: 100%;
+      min-width: 0;
+      box-sizing: border-box;
       align-items: center;
       cursor: pointer;
       padding: 8px;
@@ -530,6 +538,7 @@ onMounted(() => {
       }
       
       .username {
+        min-width: 0;
         margin: 0 8px;
         font-size: 14px;
         color: rgba(255, 255, 255, 0.85);
@@ -540,7 +549,12 @@ onMounted(() => {
       }
       
       .el-icon {
+        flex-shrink: 0;
         color: rgba(255, 255, 255, 0.45);
+      }
+
+      .el-avatar {
+        flex-shrink: 0;
       }
     }
   }

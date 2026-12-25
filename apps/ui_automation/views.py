@@ -1,3 +1,5 @@
+from apps.governance.access import allowed
+from apps.governance.policy import AdminWrite, ProjectAccessMixin
 from rest_framework import viewsets, status
 from rest_framework.decorators import action, api_view
 from rest_framework.response import Response
@@ -121,7 +123,7 @@ class StandardPagination(PageNumberPagination):
     max_page_size = 1000
 
 
-class UiProjectViewSet(viewsets.ModelViewSet):
+class UiProjectViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = UiProject.objects.all()
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
@@ -137,12 +139,10 @@ class UiProjectViewSet(viewsets.ModelViewSet):
             return UiProjectUpdateSerializer
         return UiProjectSerializer
 
-    def get_queryset(self):
+    def base_queryset(self):
         # 只显示用户有权限访问的项目
         user = self.request.user
-        return UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        return allowed(user, 'ui')
 
     def perform_create(self, serializer):
         # 创建项目时，当前用户自动成为负责人
@@ -163,12 +163,12 @@ class UiProjectViewSet(viewsets.ModelViewSet):
 
 class LocatorStrategyViewSet(viewsets.ModelViewSet):
     queryset = LocatorStrategy.objects.all()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AdminWrite]
     serializer_class = LocatorStrategySerializer
     ordering = ['id']
 
 
-class ElementViewSet(viewsets.ModelViewSet):
+class ElementViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = Element.objects.all()
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
@@ -180,12 +180,10 @@ class ElementViewSet(viewsets.ModelViewSet):
             return ElementEnhancedSerializer
         return ElementSerializer
 
-    def get_queryset(self):
+    def base_queryset(self):
         # 只显示用户有权限访问的项目的元素
         user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         return Element.objects.filter(project__in=accessible_projects).select_related(
             'project', 'group', 'locator_strategy', 'created_by', 'parent_element'
         ).prefetch_related('script_usages__script').order_by('page', 'order', 'name')
@@ -350,7 +348,7 @@ class ElementViewSet(viewsets.ModelViewSet):
         return suggestions
 
 
-class ElementGroupViewSet(viewsets.ModelViewSet):
+class ElementGroupViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = ElementGroup.objects.all()
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
@@ -362,12 +360,10 @@ class ElementGroupViewSet(viewsets.ModelViewSet):
             return ElementGroupCreateSerializer
         return ElementGroupSerializer
 
-    def get_queryset(self):
+    def base_queryset(self):
         # 只显示用户有权限访问的项目的元素分组
         user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         return ElementGroup.objects.filter(project__in=accessible_projects).select_related('project',
                                                                                            'parent_group').order_by(
             'order', 'name')
@@ -384,7 +380,7 @@ class ElementGroupViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
 
-class PageObjectViewSet(viewsets.ModelViewSet):
+class PageObjectViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = PageObject.objects.all()
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
@@ -396,12 +392,10 @@ class PageObjectViewSet(viewsets.ModelViewSet):
             return PageObjectCreateSerializer
         return PageObjectSerializer
 
-    def get_queryset(self):
+    def base_queryset(self):
         # 只显示用户有权限访问的项目的页面对象
         user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         return PageObject.objects.filter(project__in=accessible_projects).select_related(
             'project', 'created_by'
         ).prefetch_related('page_object_elements__element').order_by('-created_at')
@@ -457,35 +451,31 @@ class PageObjectViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
 
-class PageObjectElementViewSet(viewsets.ModelViewSet):
+class PageObjectElementViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = PageObjectElement.objects.all()
     permission_classes = [IsAuthenticated]
     serializer_class = PageObjectElementSerializer
 
-    def get_queryset(self):
+    def base_queryset(self):
         # 只显示用户有权限访问的页面对象元素
         user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         return PageObjectElement.objects.filter(
             page_object__project__in=accessible_projects
         ).select_related('page_object', 'element').order_by('id')
 
 
-class ScriptStepViewSet(viewsets.ModelViewSet):
+class ScriptStepViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = ScriptStep.objects.all()
     permission_classes = [IsAuthenticated]
     serializer_class = ScriptStepSerializer
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ['script', 'action_type', 'target_element', 'page_object']
 
-    def get_queryset(self):
+    def base_queryset(self):
         # 只显示用户有权限访问的脚本步骤
         user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         return ScriptStep.objects.filter(
             script__project__in=accessible_projects
         ).select_related('script', 'target_element', 'page_object').order_by('step_order')
@@ -493,36 +483,25 @@ class ScriptStepViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'])
     def batch_create(self, request):
         """批量创建脚本步骤"""
-        steps_data = request.data.get('steps', [])
-        created_steps = []
-
-        for step_data in steps_data:
-            serializer = ScriptStepSerializer(data=step_data)
-            if serializer.is_valid():
-                step = serializer.save()
-                created_steps.append(step)
-            else:
-                return Response({
-                    'error': f'步骤创建失败: {serializer.errors}'
-                }, status=status.HTTP_400_BAD_REQUEST)
-
-        response_serializer = ScriptStepSerializer(created_steps, many=True)
-        return Response(response_serializer.data, status=status.HTTP_201_CREATED)
+        serializer = ScriptStepSerializer(data=request.data.get('steps', []), many=True)
+        serializer.is_valid(raise_exception=True)
+        from django.db import transaction
+        with transaction.atomic():
+            serializer.save()
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
-class ScriptElementUsageViewSet(viewsets.ModelViewSet):
+class ScriptElementUsageViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = ScriptElementUsage.objects.all()
     permission_classes = [IsAuthenticated]
     serializer_class = ScriptElementUsageSerializer
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ['script', 'element', 'usage_type']
 
-    def get_queryset(self):
+    def base_queryset(self):
         # 只显示用户有权限访问的脚本元素使用记录
         user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         return ScriptElementUsage.objects.filter(
             script__project__in=accessible_projects
         ).select_related('script', 'element').order_by('script', 'line_number')
@@ -605,7 +584,7 @@ class ScriptElementUsageViewSet(viewsets.ModelViewSet):
         }
 
 
-class TestScriptViewSet(viewsets.ModelViewSet):
+class TestScriptViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = TestScript.objects.all()
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
@@ -620,16 +599,14 @@ class TestScriptViewSet(viewsets.ModelViewSet):
             return TestScriptUpdateSerializer
         return TestScriptSerializer
 
-    def get_queryset(self):
+    def base_queryset(self):
         # 只显示用户有权限访问的项目的测试脚本
         user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         return TestScript.objects.filter(project__in=accessible_projects)
 
 
-class TestSuiteViewSet(viewsets.ModelViewSet):
+class TestSuiteViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = TestSuite.objects.all()
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter]
@@ -646,12 +623,10 @@ class TestSuiteViewSet(viewsets.ModelViewSet):
             return TestSuiteWithScriptsSerializer
         return TestSuiteSerializer
 
-    def get_queryset(self):
+    def base_queryset(self):
         # 只显示用户有权限访问的项目的测试套件
         user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         return TestSuite.objects.filter(project__in=accessible_projects)
 
     def perform_create(self, serializer):
@@ -850,7 +825,7 @@ class TestSuiteViewSet(viewsets.ModelViewSet):
         }, status=status.HTTP_200_OK)
 
 
-class TestExecutionViewSet(viewsets.ModelViewSet):
+class TestExecutionViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = TestExecution.objects.all()
     permission_classes = [IsAuthenticated]
 
@@ -860,12 +835,10 @@ class TestExecutionViewSet(viewsets.ModelViewSet):
     ordering = ['-created_at']
     pagination_class = StandardPagination
 
-    def get_queryset(self):
+    def base_queryset(self):
         # 只显示用户有权限访问的项目的测试执行记录
         user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         return TestExecution.objects.filter(
             project__in=accessible_projects
         ).select_related('project', 'test_suite', 'test_script', 'executed_by')
@@ -882,24 +855,22 @@ class TestExecutionViewSet(viewsets.ModelViewSet):
         instance.delete()
 
 
-class ScreenshotViewSet(viewsets.ModelViewSet):
+class ScreenshotViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = Screenshot.objects.all()
     permission_classes = [IsAuthenticated]
     serializer_class = ScreenshotSerializer
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ['execution']
 
-    def get_queryset(self):
+    def base_queryset(self):
         # 只显示用户有权限访问的项目的截图
         user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         executions = TestExecution.objects.filter(project__in=accessible_projects)
         return Screenshot.objects.filter(execution__in=executions)
 
 
-class TestCaseViewSet(viewsets.ModelViewSet):
+class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """测试用例视图集"""
     queryset = TestCase.objects.all()
     serializer_class = TestCaseSerializer
@@ -910,19 +881,10 @@ class TestCaseViewSet(viewsets.ModelViewSet):
     ordering = ['-created_at']
     filterset_fields = ['project', 'status', 'priority', 'created_by']
 
-    def get_queryset(self):
+    def base_queryset(self):
         # 只显示用户有权限访问的项目的测试用例
         user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
-
-    def get_queryset(self):
-        # 只显示用户有权限访问的项目的测试用例
-        user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         return TestCase.objects.filter(project__in=accessible_projects).select_related('project', 'created_by')
 
     def perform_create(self, serializer):
@@ -1924,7 +1886,7 @@ class TestCaseViewSet(viewsets.ModelViewSet):
         instance.delete()
 
 
-class TestCaseStepViewSet(viewsets.ModelViewSet):
+class TestCaseStepViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """测试用例步骤视图集"""
     queryset = TestCaseStep.objects.all()
     serializer_class = TestCaseStepSerializer
@@ -1934,17 +1896,15 @@ class TestCaseStepViewSet(viewsets.ModelViewSet):
     ordering = ['step_number']
     filterset_fields = ['test_case', 'action_type']
 
-    def get_queryset(self):
+    def base_queryset(self):
         # 只显示用户有权限访问的测试用例的步骤
         user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         accessible_test_cases = TestCase.objects.filter(project__in=accessible_projects)
-        return TestCaseStep.objects.filter(test_case__in=accessible_projects)
+        return TestCaseStep.objects.filter(test_case__in=accessible_test_cases)
 
 
-class TestCaseExecutionViewSet(viewsets.ModelViewSet):
+class TestCaseExecutionViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """测试用例执行记录视图集"""
     queryset = TestCaseExecution.objects.all().select_related(
         'test_case', 'project', 'test_suite', 'executed_by'
@@ -1958,12 +1918,10 @@ class TestCaseExecutionViewSet(viewsets.ModelViewSet):
     filterset_fields = ['project', 'test_suite', 'test_case', 'status', 'execution_source']
     pagination_class = StandardPagination
 
-    def get_queryset(self):
+    def base_queryset(self):
         # 只显示用户有权限访问的项目的执行记录
         user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         return TestCaseExecution.objects.filter(
             project__in=accessible_projects
         ).select_related(
@@ -2025,6 +1983,8 @@ class OperationRecordViewSet(viewsets.ReadOnlyModelViewSet):
             resource_type__in=['ai_case', 'ai_execution']
         ).order_by('-created_at')
 
+        if not self.request.user.is_superuser:
+            queryset = queryset.filter(user=self.request.user)
         # 支持通过查询参数限制返回数量
         limit = self.request.query_params.get('limit', None)
         if limit:
@@ -2039,7 +1999,7 @@ class OperationRecordViewSet(viewsets.ReadOnlyModelViewSet):
 
 # ==================== 定时任务和通知相关视图 ====================
 
-class UiScheduledTaskViewSet(viewsets.ModelViewSet):
+class UiScheduledTaskViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """UI定时任务视图集"""
     queryset = UiScheduledTask.objects.all()
     serializer_class = UiScheduledTaskSerializer
@@ -2050,12 +2010,10 @@ class UiScheduledTaskViewSet(viewsets.ModelViewSet):
     ordering_fields = ['created_at', 'next_run_time', 'last_run_time']
     ordering = ['-created_at']
 
-    def get_queryset(self):
+    def base_queryset(self):
         """只显示用户有权限访问的项目的定时任务"""
         user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         return UiScheduledTask.objects.filter(project__in=accessible_projects)
 
     def perform_create(self, serializer):
@@ -2212,7 +2170,7 @@ class UiScheduledTaskViewSet(viewsets.ModelViewSet):
                     }, status=status.HTTP_400_BAD_REQUEST)
 
                 test_case_ids = task.test_cases
-                test_cases = TestCase.objects.filter(id__in=test_case_ids)
+                test_cases = TestCase.objects.filter(id__in=test_case_ids, project=task.project)
                 test_case_count = test_cases.count()
 
                 if test_case_count == 0:
@@ -2608,11 +2566,11 @@ class UiScheduledTaskViewSet(viewsets.ModelViewSet):
                 logger.info("使用统一通知配置 (UnifiedNotificationConfig)")
             except ImportError as e:
                 # 如果 core 模块不可用，记录错误并返回
-                logger.error(f"无法导入统一通知配置: {e}")
+                logger.error(f"无法导入统一通知配置: {type(e).__name__}")
                 logger.warning("通知发送失败：无法找到通知配置模块")
                 return
             except Exception as e:
-                logger.error(f"获取通知配置时出错: {e}")
+                logger.error(f"获取通知配置时出错: {type(e).__name__}")
                 return
 
             all_webhook_bots = []
@@ -2849,8 +2807,6 @@ class UiScheduledTaskViewSet(viewsets.ModelViewSet):
 
                 # 发送webhook请求
                 try:
-                    logger.info(f"发送请求到: {webhook_url}")
-                    logger.info(f"消息数据: {json.dumps(message_data, ensure_ascii=False, indent=2)}")
 
                     response = requests.post(
                         webhook_url,
@@ -2860,7 +2816,6 @@ class UiScheduledTaskViewSet(viewsets.ModelViewSet):
                     )
 
                     logger.info(f"响应状态码: {response.status_code}")
-                    logger.info(f"响应内容: {response.text}")
 
                     if response.status_code == 200:
                         logger.info(f"成功发送通知到 {bot.get('name', 'Unknown')}")
@@ -2873,15 +2828,15 @@ class UiScheduledTaskViewSet(viewsets.ModelViewSet):
                             notification_type='task_execution',
                             sender_name='系统Webhook通知',
                             sender_email='system@notification.com',
-                            recipient_info=[{'name': bot.get('name', 'Unknown'), 'webhook_url': webhook_url}],
-                            webhook_bot_info=bot,
+                            recipient_info=[{'name': bot.get('name', 'Unknown')}],
+                            webhook_bot_info={k: bot.get(k) for k in ('type', 'bot_type', 'name')},
                             notification_content=json.dumps(message_data, ensure_ascii=False),
                             status='success',
-                            response_info={'status_code': response.status_code, 'response': response.text},
+                            response_info={'status_code': response.status_code},
                             sent_at=timezone.now()
                         )
                     else:
-                        logger.error(f"发送通知失败，状态码: {response.status_code}, 响应: {response.text}")
+                        logger.error(f"发送通知失败，状态码: {response.status_code}")
 
                         # 记录失败日志
                         UiNotificationLog.objects.create(
@@ -2891,16 +2846,16 @@ class UiScheduledTaskViewSet(viewsets.ModelViewSet):
                             notification_type='task_execution',
                             sender_name='系统Webhook通知',
                             sender_email='system@notification.com',
-                            recipient_info=[{'name': bot.get('name', 'Unknown'), 'webhook_url': webhook_url}],
-                            webhook_bot_info=bot,
+                            recipient_info=[{'name': bot.get('name', 'Unknown')}],
+                            webhook_bot_info={k: bot.get(k) for k in ('type', 'bot_type', 'name')},
                             notification_content=json.dumps(message_data, ensure_ascii=False),
                             status='failed',
-                            error_message=f'HTTP {response.status_code}: {response.text}',
-                            response_info={'status_code': response.status_code, 'response': response.text}
+                            error_message=f'HTTP {response.status_code}',
+                            response_info={'status_code': response.status_code}
                         )
 
                 except requests.exceptions.RequestException as e:
-                    logger.error(f"发送webhook请求失败: {str(e)}")
+                    logger.error(f"发送webhook请求失败: {type(e).__name__}")
 
                     # 记录失败日志
                     UiNotificationLog.objects.create(
@@ -2910,15 +2865,15 @@ class UiScheduledTaskViewSet(viewsets.ModelViewSet):
                         notification_type='task_execution',
                         sender_name='系统Webhook通知',
                         sender_email='system@notification.com',
-                        recipient_info=[{'name': bot.get('name', 'Unknown'), 'webhook_url': webhook_url}],
-                        webhook_bot_info=bot,
+                        recipient_info=[{'name': bot.get('name', 'Unknown')}],
+                        webhook_bot_info={k: bot.get(k) for k in ('type', 'bot_type', 'name')},
                         notification_content=json.dumps(message_data, ensure_ascii=False),
                         status='failed',
-                        error_message=str(e)
+                        error_message=type(e).__name__
                     )
 
         except Exception as e:
-            logger.error(f"发送Webhook通知失败: {str(e)}", exc_info=True)
+            logger.error(f"发送Webhook通知失败: {type(e).__name__}")
 
     def _send_email_notification(self, task, success):
         """发送邮件通知"""
@@ -2996,7 +2951,7 @@ class UiScheduledTaskViewSet(viewsets.ModelViewSet):
             )
 
         except Exception as e:
-            logger.error(f"发送邮件通知失败: {str(e)}", exc_info=True)
+            logger.error(f"发送邮件通知失败: {type(e).__name__}")
 
             # 记录失败日志
             try:
@@ -3008,15 +2963,15 @@ class UiScheduledTaskViewSet(viewsets.ModelViewSet):
                     sender_name='系统邮件通知',
                     sender_email=settings.DEFAULT_FROM_EMAIL,
                     recipient_info=[{'email': email} for email in recipients] if recipients else [],
-                    notification_content=f"发送邮件通知失败: {str(e)}",
+                    notification_content=f"发送邮件通知失败: {type(e).__name__}",
                     status='failed',
-                    error_message=str(e)
+                    error_message=type(e).__name__
                 )
             except:
                 pass
 
 
-class UiNotificationLogViewSet(viewsets.ReadOnlyModelViewSet):
+class UiNotificationLogViewSet(ProjectAccessMixin, viewsets.ReadOnlyModelViewSet):
     """UI通知日志视图集（只读）"""
     queryset = UiNotificationLog.objects.all()
     serializer_class = UiNotificationLogSerializer
@@ -3040,7 +2995,7 @@ class UiNotificationLogViewSet(viewsets.ReadOnlyModelViewSet):
         return Response({'error': '只能重试失败的通知'}, status=status.HTTP_400_BAD_REQUEST)
 
 
-class UiTaskNotificationSettingViewSet(viewsets.ModelViewSet):
+class UiTaskNotificationSettingViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """UI任务通知设置视图集"""
     queryset = UiTaskNotificationSetting.objects.all()
     serializer_class = UiTaskNotificationSettingSerializer
@@ -3049,7 +3004,7 @@ class UiTaskNotificationSettingViewSet(viewsets.ModelViewSet):
     filterset_fields = ['task', 'is_enabled', 'notification_type']
 
 
-class AICaseViewSet(viewsets.ModelViewSet):
+class AICaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = AICase.objects.all()
     permission_classes = [IsAuthenticated]
     serializer_class = AICaseSerializer
@@ -3058,11 +3013,9 @@ class AICaseViewSet(viewsets.ModelViewSet):
     search_fields = ['name', 'description', 'task_description']
     ordering = ['-created_at']
 
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         # 返回用户有权限的项目下的AI用例，以及没有关联项目的AI用例
         return AICase.objects.filter(
             models.Q(project__in=accessible_projects) | models.Q(project__isnull=True)
@@ -3520,7 +3473,7 @@ def is_infrastructure_failure(error_message: str) -> bool:
     return any(marker in message for marker in infra_markers)
 
 
-class AIExecutionRecordViewSet(viewsets.ModelViewSet):
+class AIExecutionRecordViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """AI执行记录视图集"""
     queryset = AIExecutionRecord.objects.all()
     serializer_class = AIExecutionRecordSerializer
@@ -3529,11 +3482,9 @@ class AIExecutionRecordViewSet(viewsets.ModelViewSet):
     filterset_fields = ['project', 'ai_case', 'status']
     ordering = ['-start_time']
 
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         # 返回用户有权限的项目下的执行记录，以及没有关联项目的执行记录
         return AIExecutionRecord.objects.filter(
             models.Q(project__in=accessible_projects) | models.Q(project__isnull=True)
@@ -4046,9 +3997,7 @@ class UiDashboardViewSet(viewsets.ViewSet):
         user = request.user
 
         # 获取用户可访问的项目ID列表
-        accessible_projects = UiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'ui')
         project_ids = accessible_projects.values_list('id', flat=True)
 
         # 统计数据

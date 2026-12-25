@@ -1,25 +1,16 @@
 # -*- coding: utf-8 -*-
 from django.contrib import admin
 from .models import (
-    AppDevice,
     AppElement,
     AppComponent,
     AppCustomComponent,
     AppComponentPackage,
     AppPackage,
     AppTestCase,
-    AppTestExecution,
 )
 
 
-@admin.register(AppDevice)
-class AppDeviceAdmin(admin.ModelAdmin):
-    list_display = ('device_id', 'name', 'status', 'android_version', 'connection_type', 'locked_by', 'updated_at')
-    list_filter = ('status', 'connection_type')
-    search_fields = ('device_id', 'name')
-    readonly_fields = ('created_at', 'updated_at')
-
-
+# Physical devices can only be managed through the audited inventory API.
 @admin.register(AppElement)
 class AppElementAdmin(admin.ModelAdmin):
     list_display = ('name', 'element_type', 'usage_count', 'is_active', 'created_at')
@@ -61,11 +52,3 @@ class AppTestCaseAdmin(admin.ModelAdmin):
     list_display = ('name', 'app_package', 'timeout', 'created_by', 'created_at')
     search_fields = ('name',)
     readonly_fields = ('created_at', 'updated_at')
-
-
-@admin.register(AppTestExecution)
-class AppTestExecutionAdmin(admin.ModelAdmin):
-    list_display = ('test_case', 'device', 'status', 'progress', 'pass_rate', 'created_at')
-    list_filter = ('status',)
-    search_fields = ('test_case__name',)
-    readonly_fields = ('created_at', 'updated_at', 'started_at', 'finished_at', 'duration')

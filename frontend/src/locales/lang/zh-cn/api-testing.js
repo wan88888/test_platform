@@ -490,8 +490,9 @@ export default {
     retryRequest: '重新发送',
     confirmDelete: '确认删除该请求历史吗？',
     confirmBatchDelete: '确认删除选中的 {n} 条记录吗？',
-    confirmClearHistory: '确定要清空所有请求历史吗？此操作不可恢复。',
-    clearNotImplemented: '清空功能暂未实现，请使用批量删除',
+    confirmClearHistory: '确定清空你负责或管理的所有项目的 HTTP 和 WebSocket 请求历史吗？此操作不可恢复。',
+    clearSuccess: '已清除所负责项目的 {n} 条历史记录',
+    clearFailed: '清空请求历史失败',
     error: '错误'
   },
 

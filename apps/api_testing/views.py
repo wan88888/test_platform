@@ -1,4 +1,6 @@
-from rest_framework import viewsets, status
+from apps.governance.access import allowed, mark, scoped
+from apps.governance.policy import ProjectAccessMixin
+from rest_framework import mixins, viewsets, status
 from rest_framework.decorators import action, api_view
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
@@ -6,7 +8,8 @@ from django.contrib.auth import get_user_model
 from django.shortcuts import get_object_or_404
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters
-from django.db import models
+from rest_framework.exceptions import PermissionDenied
+from django.db import models, transaction
 from django.utils import timezone
 from django.http import HttpResponse, FileResponse, Http404, HttpResponseNotFound
 from django.views.static import serve
@@ -37,21 +40,15 @@ from .serializers import (
     ScheduledTaskSerializer, TaskExecutionLogSerializer,
     NotificationLogSerializer, TaskNotificationSettingSerializer,
     NotificationLogDetailSerializer,
-    TaskNotificationSettingDetailSerializer, OperationLogSerializer
+    TaskNotificationSettingDetailSerializer, OperationLogSerializer, AIServiceConfigSerializer
 )
 
 logger = logging.getLogger(__name__)
 
-from .utils import execute_assertions, apply_extract_rules, describe_assertion_failure
+from .redaction import redact, restore_masked
+from .utils import apply_extract_rules, check_environment, describe_assertion_failure, execute_assertions
 from .operation_logger import log_operation
 from .variable_resolver import VariableResolver
-from .serializers import (
-    ApiProjectSerializer, ApiCollectionSerializer, ApiRequestSerializer,
-    EnvironmentSerializer, RequestHistorySerializer, TestSuiteSerializer,
-    TestSuiteRequestSerializer, TestExecutionSerializer, UserSerializer,
-    ScheduledTaskSerializer, ScheduledTaskSerializer,
-    AIServiceConfigSerializer
-)
 
 User = get_user_model()
 
@@ -64,7 +61,7 @@ class StandardPagination(PageNumberPagination):
     max_page_size = 1000
 
 
-class ApiProjectViewSet(viewsets.ModelViewSet):
+class ApiProjectViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = ApiProject.objects.all()
     serializer_class = ApiProjectSerializer
     permission_classes = [IsAuthenticated]
@@ -74,11 +71,9 @@ class ApiProjectViewSet(viewsets.ModelViewSet):
     ordering_fields = ['created_at', 'name', 'start_date']
     ordering = ['-created_at']
     
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
-        return ApiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        return allowed(user, 'api')
     
     def perform_create(self, serializer):
         """创建项目时记录日志"""
@@ -104,6 +99,8 @@ class ApiProjectViewSet(viewsets.ModelViewSet):
     
     def perform_destroy(self, instance):
         """删除项目时记录日志"""
+        if not allowed(self.request.user, 'api', 'manage').filter(pk=instance.pk).exists():
+            raise PermissionDenied('删除操作会影响项目历史，需由项目负责人或管理员执行')
         log_operation(
             operation_type='delete',
             resource_type='project',
@@ -116,7 +113,7 @@ class ApiProjectViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'], url_path='create-sample')
     def create_sample_project(self, request):
         """创建示例项目（宠物店）"""
-        if ApiProject.objects.filter(name='宠物店API示例项目').exists():
+        if ApiProject.objects.filter(owner=request.user, name='宠物店API示例项目').exists():
             return Response({'message': '示例项目已存在'}, status=status.HTTP_400_BAD_REQUEST)
         
         # 创建示例项目
@@ -230,19 +227,17 @@ class ApiProjectViewSet(viewsets.ModelViewSet):
         )
 
 
-class ApiCollectionViewSet(viewsets.ModelViewSet):
+class ApiCollectionViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = ApiCollection.objects.all()
     serializer_class = ApiCollectionSerializer
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ['project', 'parent']
     
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
         return ApiCollection.objects.filter(
-            project__in=ApiProject.objects.filter(
-                models.Q(owner=user) | models.Q(members=user)
-            )
+            project__in=allowed(user, 'api')
         ).distinct()
 
     def perform_create(self, serializer):
@@ -269,6 +264,8 @@ class ApiCollectionViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         """删除集合时记录日志"""
+        if not allowed(self.request.user, 'api', 'manage').filter(pk=instance.project_id).exists():
+            raise PermissionDenied('删除操作会影响项目历史，需由项目负责人或管理员执行')
         log_operation(
             operation_type='delete',
             resource_type='collection',
@@ -279,7 +276,14 @@ class ApiCollectionViewSet(viewsets.ModelViewSet):
         instance.delete()
 
 
-class ApiRequestViewSet(viewsets.ModelViewSet):
+def visible_api_requests(user):
+    projects = allowed(user, 'api')
+    return ApiRequest.objects.filter(
+        models.Q(collection__project__in=projects) | models.Q(collection=None, created_by=user)
+    )
+
+
+class ApiRequestViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = ApiRequest.objects.all()
     serializer_class = ApiRequestSerializer
     permission_classes = [IsAuthenticated]
@@ -287,24 +291,9 @@ class ApiRequestViewSet(viewsets.ModelViewSet):
     filterset_fields = ['collection', 'method', 'request_type']
     search_fields = ['name', 'url']
     
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
-        # 获取用户有权限的项目
-        accessible_projects = ApiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        )
-
-        # 查询两种接口：
-        # 1. 关联到集合的接口（集合所属项目是用户有权限的）
-        # 2. 或者是用户创建的且没有关联集合的接口
-        queryset = ApiRequest.objects.filter(
-            models.Q(
-                collection__project__in=accessible_projects
-            ) | models.Q(
-                collection__isnull=True,
-                created_by=user
-            )
-        ).distinct()
+        queryset = visible_api_requests(user)
 
         project_id = self.request.query_params.get('project')
         if project_id:
@@ -342,6 +331,8 @@ class ApiRequestViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         """删除接口时记录日志"""
+        if instance.collection_id and not allowed(self.request.user, 'api', 'manage').filter(pk=instance.collection.project_id).exists() and instance.histories.exists():
+            raise PermissionDenied('删除操作会影响项目历史，需由项目负责人或管理员执行')
         log_operation(
             operation_type='delete',
             resource_type='request',
@@ -357,22 +348,35 @@ class ApiRequestViewSet(viewsets.ModelViewSet):
         api_request = self.get_object()
         environment_id = request.data.get('environment_id')
         
+        variables = {}
+        if environment_id:
+            projects = allowed(request.user, 'api')
+            env = get_object_or_404(Environment.objects.filter(
+                models.Q(scope='GLOBAL', created_by=request.user) | models.Q(scope='LOCAL', project__in=projects)
+            ), pk=environment_id)
+            check_environment(env, request.user, api_request.collection.project_id if api_request.collection_id else None)
+            variables.update(env.variables)
+
         try:
-            # 创建变量解析器
             resolver = VariableResolver()
 
-            # 解析环境变量
-            variables = {}
-            if environment_id:
-                env = Environment.objects.get(id=environment_id)
-                variables.update(env.variables)
-            
             # 使用前端发送的更新后的数据，如果没有则使用数据库中的数据
             request_params = request.data.get('params', api_request.params)
             request_headers = request.data.get('headers', api_request.headers)
             request_body = request.data.get('body', api_request.body)
             request_method = request.data.get('method', api_request.method)
             request_url = request.data.get('url', api_request.url)
+
+            request_url = restore_masked(request_url, api_request.url)
+            request_params = restore_masked(request_params, api_request.params)
+            request_headers = restore_masked(request_headers, api_request.headers)
+            request_body = restore_masked(request_body, api_request.body)
+            saved = [api_request.headers, api_request.params, api_request.body, api_request.url, api_request.method]
+            live = [request_headers, request_params, request_body, request_url, request_method]
+            if (api_request.collection_id and redact(saved) != saved and
+                    (live != saved or environment_id) and
+                    not allowed(request.user, 'api', 'manage').filter(pk=api_request.collection.project_id).exists()):
+                return Response({'detail': '含凭证的请求仅允许项目管理员更改发送参数或切换环境'}, status=403)
 
             # 替换URL中的变量（先解析动态函数，再替换环境变量）
             url = self._replace_variables(request_url or '', variables)
@@ -509,12 +513,8 @@ class ApiRequestViewSet(viewsets.ModelViewSet):
                 user=request.user
             )
             
-            # 返回包含断言结果的数据
-            history_data = RequestHistorySerializer(history).data
-            history_data['assertions_results'] = assertions_results
-            history_data['extract_results'] = extract_results
-            
-            return Response(history_data)
+            # 序列化器统一脱敏断言和提取结果，避免原始值覆盖脱敏后的字段。
+            return Response(RequestHistorySerializer(history).data)
             
         except Exception as e:
             # 保存错误历史
@@ -571,7 +571,7 @@ class ApiRequestViewSet(viewsets.ModelViewSet):
             return data
 
 
-class EnvironmentViewSet(viewsets.ModelViewSet):
+class EnvironmentViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = Environment.objects.all()
     serializer_class = EnvironmentSerializer
     permission_classes = [IsAuthenticated]
@@ -579,15 +579,13 @@ class EnvironmentViewSet(viewsets.ModelViewSet):
     filterset_fields = ['scope', 'project', 'is_active']
     ordering = ['-created_at']
     
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
         return Environment.objects.filter(
             models.Q(scope='GLOBAL') | 
             models.Q(
                 scope='LOCAL',
-                project__in=ApiProject.objects.filter(
-                    models.Q(owner=user) | models.Q(members=user)
-                )
+                project__in=allowed(user, 'api')
             )
         ).distinct().order_by('-created_at')
     
@@ -604,7 +602,7 @@ class EnvironmentViewSet(viewsets.ModelViewSet):
             ).update(is_active=False)
         # 如果是全局环境，取消其他全局环境的激活状态
         elif environment.scope == 'GLOBAL':
-            Environment.objects.filter(scope='GLOBAL').update(is_active=False)
+            Environment.objects.filter(scope='GLOBAL', created_by=request.user).update(is_active=False)
         
         environment.is_active = True
         environment.save()
@@ -645,7 +643,8 @@ class EnvironmentViewSet(viewsets.ModelViewSet):
         instance.delete()
 
 
-class RequestHistoryViewSet(viewsets.ModelViewSet):
+class RequestHistoryViewSet(ProjectAccessMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin,
+                            mixins.DestroyModelMixin, viewsets.GenericViewSet):
     queryset = RequestHistory.objects.all()
     serializer_class = RequestHistorySerializer
     permission_classes = [IsAuthenticated]
@@ -654,54 +653,69 @@ class RequestHistoryViewSet(viewsets.ModelViewSet):
     ordering = ['-executed_at']
     pagination_class = StandardPagination
     
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
         return RequestHistory.objects.filter(
-            request__collection__project__in=ApiProject.objects.filter(
-                models.Q(owner=user) | models.Q(members=user)
-            )
+            request__collection__project__in=allowed(user, 'api')
         ).select_related(
             'request', 'environment', 'executed_by',
-            'request__created_by', 'environment__created_by', 'environment__project'
+            'request__collection__project', 'request__created_by', 'environment__created_by', 'environment__project'
         ).distinct()
+
+    # History is produced by the executor and removed by project managers.
+    def get_paginated_response(self, data):
+        response = super().get_paginated_response(data)
+        response.data['can_clear'] = allowed(self.request.user, 'api', 'manage').exists()
+        return response
+
+    def deletable_history(self):
+        return RequestHistory.objects.filter(request__collection__project__in=allowed(self.request.user, 'api', 'manage'))
+
+    def perform_destroy(self, instance):
+        if not self.deletable_history().filter(pk=instance.pk).delete()[0]:
+            raise PermissionDenied('仅项目负责人或管理员可删除请求历史')
 
     @action(detail=False, methods=['post'], url_path='batch-delete')
     def batch_delete(self, request):
-        """批量删除请求历史"""
-        ids = request.data.get('ids', [])
-        if not ids:
-            return Response({'error': '未提供要删除的记录ID'}, status=status.HTTP_400_BAD_REQUEST)
-        
-        # 确保只能删除有权限的记录
-        # 先获取有权限的ID列表，避免在distinct()后调用delete()
-        queryset = self.get_queryset()
-        valid_ids = list(queryset.filter(id__in=ids).values_list('id', flat=True))
-        
-        # 使用有权限的ID列表进行删除
-        deleted_count, _ = RequestHistory.objects.filter(id__in=valid_ids).delete()
-        
-        return Response({'message': f'成功删除 {deleted_count} 条记录'})
+        ids = request.data.get('ids')
+        if not isinstance(ids, list) or not ids or not all(type(pk) is int and pk > 0 for pk in ids):
+            return Response({'error': '请选择有效的历史记录'}, status=status.HTTP_400_BAD_REQUEST)
+        with transaction.atomic():
+            rows = self.deletable_history().filter(pk__in=ids)
+            mark(request, 'api', rows.values_list('request__collection__project_id', flat=True))
+            count, _ = rows.delete()
+            if count != len(set(ids)):
+                raise PermissionDenied('仅项目负责人或管理员可删除请求历史')
+        return Response({'deleted_count': count})
+
+    @action(detail=False, methods=['post'], url_path='clear')
+    def clear_history(self, request):
+        if not allowed(request.user, 'api', 'manage').exists():
+            raise PermissionDenied('仅项目负责人或管理员可清空请求历史')
+        rows = self.deletable_history()
+        mark(request, 'api', rows.values_list('request__collection__project_id', flat=True))
+        count, _ = rows.delete()
+        return Response({'deleted_count': count})
 
 
-class TestSuiteViewSet(viewsets.ModelViewSet):
+class TestSuiteViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = TestSuite.objects.all()
     serializer_class = TestSuiteSerializer
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ['project']
     
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
         return TestSuite.objects.filter(
-            project__in=ApiProject.objects.filter(
-                models.Q(owner=user) | models.Q(members=user)
-            )
+            project__in=allowed(user, 'api')
         ).distinct()
 
     @action(detail=True, methods=['post'])
     def execute(self, request, pk=None):
         """执行测试套件"""
         test_suite = self.get_object()
+        check_environment(test_suite.environment, request.user, test_suite.project_id)
         
         try:
             # 创建执行记录
@@ -714,7 +728,7 @@ class TestSuiteViewSet(viewsets.ModelViewSet):
             
             # 获取套件中的请求
             suite_requests = TestSuiteRequest.objects.filter(
-                test_suite=test_suite,
+                test_suite=test_suite, request__collection__project=test_suite.project,
                 enabled=True
             ).order_by('order')
             
@@ -742,7 +756,6 @@ class TestSuiteViewSet(viewsets.ModelViewSet):
                         variables.update(test_suite.environment.variables)
                     variables.update(runtime_vars)
                     
-                    # 替换URL中的变量（先解析动态函数，再替换环境变量）
                     url = self._replace_variables(api_request.url, variables)
                     url = resolver.resolve(url)
 
@@ -948,7 +961,7 @@ class TestSuiteViewSet(viewsets.ModelViewSet):
         
         try:
             for request_id in request_ids:
-                api_request = ApiRequest.objects.get(id=request_id)
+                api_request = visible_api_requests(request.user).get(pk=request_id, collection__project=test_suite.project)
                 TestSuiteRequest.objects.get_or_create(
                     test_suite=test_suite,
                     request=api_request,
@@ -1001,23 +1014,21 @@ class TestSuiteViewSet(viewsets.ModelViewSet):
             return data
 
 
-class TestSuiteRequestViewSet(viewsets.ModelViewSet):
+class TestSuiteRequestViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = TestSuiteRequest.objects.all()
     serializer_class = TestSuiteRequestSerializer
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ['test_suite', 'enabled']
     
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
         return TestSuiteRequest.objects.filter(
-            test_suite__project__in=ApiProject.objects.filter(
-                models.Q(owner=user) | models.Q(members=user)
-            )
+            test_suite__project__in=allowed(user, 'api')
         ).distinct()
 
 
-class TestExecutionViewSet(viewsets.ReadOnlyModelViewSet):
+class TestExecutionViewSet(ProjectAccessMixin, viewsets.ReadOnlyModelViewSet):
     queryset = TestExecution.objects.all()
     serializer_class = TestExecutionSerializer
     permission_classes = [IsAuthenticated]
@@ -1026,18 +1037,17 @@ class TestExecutionViewSet(viewsets.ReadOnlyModelViewSet):
     ordering = ['-created_at']
     pagination_class = StandardPagination
     
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
         return TestExecution.objects.filter(
-            test_suite__project__in=ApiProject.objects.filter(
-                models.Q(owner=user) | models.Q(members=user)
-            )
+            test_suite__project__in=allowed(user, 'api')
         ).distinct()
     
     @action(detail=True, methods=['post'], url_path='generate-allure-report')
     def generate_allure_report(self, request, pk=None):
         """生成Allure报告数据"""
         execution = self.get_object()
+        execution.results = redact(execution.results)
         
         try:
             # 创建报告目录
@@ -1596,7 +1606,7 @@ class UserViewSet(viewsets.ReadOnlyModelViewSet):
     search_fields = ['username', 'email', 'first_name', 'last_name']
 
 
-class ScheduledTaskViewSet(viewsets.ModelViewSet):
+class ScheduledTaskViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """定时任务视图集"""
     queryset = ScheduledTask.objects.all()
     serializer_class = ScheduledTaskSerializer
@@ -1606,17 +1616,9 @@ class ScheduledTaskViewSet(viewsets.ModelViewSet):
     ordering_fields = ['created_at', 'updated_at', 'last_run_time']
     ordering = ['-created_at']
     
-    def get_queryset(self):
-        """根据用户权限过滤任务"""
-        queryset = super().get_queryset()
-        
-        # 管理员可以看到所有任务
-        if self.request.user.is_staff:
-            return queryset
-        
-        # 普通用户只能看到自己创建的任务
-        return queryset.filter(created_by=self.request.user)
-    
+    def base_queryset(self):
+        return super().base_queryset()
+
     @action(detail=True, methods=['post'])
     def run_now(self, request, pk=None):
         """立即执行定时任务"""
@@ -1625,15 +1627,11 @@ class ScheduledTaskViewSet(viewsets.ModelViewSet):
         logger.info("=== run_now 方法被调用 ===")
         
         task = self.get_object()
+        check_environment(task.environment, request.user, task.test_suite.project_id if task.test_suite_id
+                          else task.api_request.collection.project_id if task.api_request_id and task.api_request.collection_id else None)
         logger.info(f"获取任务对象: {task.id} - {task.name}")
         
         # 检查权限
-        if not request.user.is_staff and task.created_by != request.user:
-            logger.info("权限检查失败")
-            return Response(
-                {'error': '无权执行此任务'}, 
-                status=status.HTTP_403_FORBIDDEN
-            )
         
         try:
             # 创建执行日志
@@ -1706,11 +1704,6 @@ class ScheduledTaskViewSet(viewsets.ModelViewSet):
         task = self.get_object()
         
         # 检查权限
-        if not request.user.is_staff and task.created_by != request.user:
-            return Response(
-                {'error': '无权查看此任务的执行日志'}, 
-                status=status.HTTP_403_FORBIDDEN
-            )
         
         logs = TaskExecutionLog.objects.filter(task=task).order_by('-created_at')
         page = self.paginate_queryset(logs)
@@ -1733,7 +1726,10 @@ class ScheduledTaskViewSet(viewsets.ModelViewSet):
         logger.info("=== _execute_task_async 方法被调用 ===")
         
         def execute():
+            actor = execution_log.executed_by or task.created_by
             try:
+                if not scoped(ScheduledTask.objects.filter(pk=task.pk), actor, 'run').exists():
+                    raise PermissionDenied('已无权运行该定时任务')
                 # 更新执行状态
                 execution_log.status = 'RUNNING'
                 execution_log.start_time = timezone.now()
@@ -1741,9 +1737,9 @@ class ScheduledTaskViewSet(viewsets.ModelViewSet):
                 
                 # 执行任务
                 if task.task_type == 'TEST_SUITE':
-                    result = self._execute_test_suite(task)
+                    result = self._execute_test_suite(task, actor)
                 elif task.task_type == 'API_REQUEST':
-                    result = self._execute_api_request(task)
+                    result = self._execute_api_request(task, actor)
                 else:
                     raise ValueError(f"未知的任务类型: {task.task_type}")
                 
@@ -1851,25 +1847,25 @@ class ScheduledTaskViewSet(viewsets.ModelViewSet):
         thread.daemon = True
         thread.start()
     
-    def _execute_test_suite(self, task):
+    def _execute_test_suite(self, task, actor):
         """执行测试套件"""
         from .utils import execute_test_suite
         
         result = execute_test_suite(
             task.test_suite, 
             task.environment, 
-            task.created_by
+            actor
         )
         return result
     
-    def _execute_api_request(self, task):
+    def _execute_api_request(self, task, actor):
         """执行API请求"""
         from .utils import execute_api_request
         
         result = execute_api_request(
             task.api_request, 
             task.environment, 
-            task.created_by
+            actor
         )
         return result
     
@@ -2098,7 +2094,7 @@ class ScheduledTaskViewSet(viewsets.ModelViewSet):
                             all_webhook_bots.append(bot)
                             logger.info(f"从 API 测试配置获取机器人: {bot.get('name')}")
             except Exception as e:
-                logger.error(f"获取统一配置时出错: {e}")
+                logger.error(f"获取统一配置时出错: {type(e).__name__}")
 
             # 获取自定义机器人配置 (覆盖同名/同类型或者是累加，这里选择累加)
             if notification_setting.custom_webhook_bots:
@@ -2311,9 +2307,6 @@ class ScheduledTaskViewSet(viewsets.ModelViewSet):
                             webhook_url += f'?timestamp={timestamp}&sign={sign}'
 
                         logger.info(f"钉钉机器人签名验证 - 时间戳: {timestamp}")
-                        logger.info(f"签名字符串: {string_to_sign}")
-                        logger.info(f"生成的签名: {sign}")
-                        logger.info(f"最终URL: {webhook_url}")
                     else:
                         logger.info("钉钉机器人未配置签名密钥，使用无签名模式")
                 else:  # 通用格式
@@ -2345,19 +2338,17 @@ class ScheduledTaskViewSet(viewsets.ModelViewSet):
                         webhook_bot_info={
                             'bot_type': bot_type,
                             'bot_name': bot.get('name', 'Unknown'),
-                            'webhook_url': webhook_url[:50] + '...' if len(webhook_url) > 50 else webhook_url
                         },
                         notification_content=json.dumps(message_data, ensure_ascii=False),
                         status='success',
                         sent_at=timezone.now(),
                         response_info={
                             'status_code': response.status_code,
-                            'response_text': response.text[:500]
                         }
                     )
 
                 except requests.exceptions.RequestException as e:
-                    logger.error(f"Webhook通知发送失败 - {bot_type}: {str(e)}")
+                    logger.error(f"Webhook通知发送失败 - {bot_type}: {type(e).__name__}")
 
                     # 记录失败的通知日志
                     try:
@@ -2373,11 +2364,10 @@ class ScheduledTaskViewSet(viewsets.ModelViewSet):
                             webhook_bot_info={
                                 'bot_type': bot_type,
                                 'bot_name': bot.get('name', 'Unknown'),
-                                'webhook_url': webhook_url[:50] + '...' if len(webhook_url) > 50 else webhook_url
                             },
                             notification_content=json.dumps(message_data, ensure_ascii=False),
                             status='failed',
-                            error_message=str(e),
+                            error_message=type(e).__name__,
                             sent_at=timezone.now()
                         )
                     except:
@@ -2386,10 +2376,10 @@ class ScheduledTaskViewSet(viewsets.ModelViewSet):
             logger.info("=== 结束发送Webhook通知 ===")
 
         except Exception as e:
-            logger.error(f"发送Webhook通知失败: {str(e)}", exc_info=True)
+            logger.error(f"发送Webhook通知失败: {type(e).__name__}")
 
 
-class TaskExecutionLogViewSet(viewsets.ReadOnlyModelViewSet):
+class TaskExecutionLogViewSet(ProjectAccessMixin, viewsets.ReadOnlyModelViewSet):
     """任务执行日志视图集"""
     queryset = TaskExecutionLog.objects.all()
     serializer_class = TaskExecutionLogSerializer
@@ -2398,11 +2388,8 @@ class TaskExecutionLogViewSet(viewsets.ReadOnlyModelViewSet):
     filterset_fields = ['task', 'status']
     ordering = ['-created_at']
     
-    def get_queryset(self):
-        user = self.request.user
-        return TaskExecutionLog.objects.filter(
-            task__created_by=user
-        ).select_related('task', 'executed_by')
+    def base_queryset(self):
+        return super().base_queryset().select_related('task', 'executed_by')
 
 
 
@@ -2410,7 +2397,7 @@ class TaskExecutionLogViewSet(viewsets.ReadOnlyModelViewSet):
 # ================ 通知管理相关视图集 ================
 
 
-class NotificationLogViewSet(viewsets.ReadOnlyModelViewSet):
+class NotificationLogViewSet(ProjectAccessMixin, viewsets.ReadOnlyModelViewSet):
     """通知日志视图集"""
     queryset = NotificationLog.objects.all()
     serializer_class = NotificationLogSerializer
@@ -2419,18 +2406,14 @@ class NotificationLogViewSet(viewsets.ReadOnlyModelViewSet):
     filterset_fields = ['status', 'notification_type']
     ordering = ['-created_at']
     
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
         # 修复查询逻辑：通过任务的创建者或相关项目过滤通知日志
         return NotificationLog.objects.filter(
             models.Q(
-                task__test_suite__project__in=ApiProject.objects.filter(
-                    models.Q(owner=user) | models.Q(members=user)
-                )
+                task__test_suite__project__in=allowed(user, 'api')
             ) | models.Q(
-                task__api_request__collection__project__in=ApiProject.objects.filter(
-                    models.Q(owner=user) | models.Q(members=user)
-                )
+                task__api_request__collection__project__in=allowed(user, 'api')
             ) | models.Q(
                 task__created_by=user
             )
@@ -2444,7 +2427,7 @@ class NotificationLogViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(serializer.data)
 
 
-class TaskNotificationSettingViewSet(viewsets.ModelViewSet):
+class TaskNotificationSettingViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """定时任务通知设置视图集"""
     queryset = TaskNotificationSetting.objects.all()
     serializer_class = TaskNotificationSettingSerializer
@@ -2453,17 +2436,13 @@ class TaskNotificationSettingViewSet(viewsets.ModelViewSet):
     filterset_fields = ['task', 'is_enabled']
     ordering = ['-created_at']
     
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
         return TaskNotificationSetting.objects.filter(
             models.Q(
-                task__test_suite__project__in=ApiProject.objects.filter(
-                    models.Q(owner=user) | models.Q(members=user)
-                )
+                task__test_suite__project__in=allowed(user, 'api')
             ) | models.Q(
-                task__api_request__collection__project__in=ApiProject.objects.filter(
-                    models.Q(owner=user) | models.Q(members=user)
-                )
+                task__api_request__collection__project__in=allowed(user, 'api')
             ) | models.Q(
                 task__created_by=user
             )
@@ -2498,7 +2477,8 @@ class OperationLogViewSet(viewsets.ReadOnlyModelViewSet):
         """只返回当前用户相关的操作日志"""
         user = self.request.user
         # 可以根据需要调整权限逻辑，这里返回所有日志
-        return OperationLog.objects.all().order_by('-created_at')
+        qs = OperationLog.objects.all()
+        return (qs if self.request.user.is_superuser else qs.filter(user=self.request.user)).order_by('-created_at')
 
 
 class ApiDashboardViewSet(viewsets.ViewSet):
@@ -2511,9 +2491,7 @@ class ApiDashboardViewSet(viewsets.ViewSet):
         user = request.user
         
         # 获取用户可访问的项目ID列表
-        accessible_projects = ApiProject.objects.filter(
-            models.Q(owner=user) | models.Q(members=user)
-        ).distinct()
+        accessible_projects = allowed(user, 'api')
         project_ids = accessible_projects.values_list('id', flat=True)
 
         # 统计数据
@@ -2606,7 +2584,7 @@ class AIServiceConfigViewSet(viewsets.ModelViewSet):
             return Response({'error': '请提供请求ID'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            api_request = ApiRequest.objects.get(id=request_id)
+            api_request = visible_api_requests(request.user).get(pk=request_id)
         except ApiRequest.DoesNotExist:
             return Response({'error': '请求不存在'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -2624,7 +2602,7 @@ class AIServiceConfigViewSet(viewsets.ModelViewSet):
                 'Content-Type': 'application/json'
             }
 
-            request_info = {
+            request_info = redact({
                 'name': api_request.name,
                 'description': api_request.description,
                 'method': api_request.method,
@@ -2632,7 +2610,7 @@ class AIServiceConfigViewSet(viewsets.ModelViewSet):
                 'headers': api_request.headers,
                 'params': api_request.params,
                 'body': api_request.body
-            }
+            })
 
             prompt = f"""请为以下API请求的参数生成详细的描述说明：
 
@@ -2725,7 +2703,7 @@ URL参数:
             prompt = f"""请根据以下数据结构定义，生成{count}条符合该结构的模拟数据：
 
 数据结构定义：
-{json.dumps(schema, ensure_ascii=False, indent=2)}
+{json.dumps(redact(schema), ensure_ascii=False, indent=2)}
 
 要求：
 1. 数据必须符合给定的结构定义
@@ -2770,7 +2748,7 @@ URL参数:
     @action(detail=False, methods=['post'])
     def normalize_parameter_names(self, request):
         """使用AI规范化参数名称"""
-        parameters = request.data.get('parameters', [])
+        parameters = redact(request.data.get('parameters', []))
         if not parameters:
             return Response({'error': '请提供参数列表'}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -2846,7 +2824,7 @@ URL参数:
             return Response({'error': '请提供请求ID'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            api_request = ApiRequest.objects.get(id=request_id)
+            api_request = visible_api_requests(request.user).get(pk=request_id)
         except ApiRequest.DoesNotExist:
             return Response({'error': '请求不存在'}, status=status.HTTP_404_NOT_FOUND)
 
@@ -2859,14 +2837,14 @@ URL参数:
             if not config:
                 return Response({'error': '未找到可用的API文档提取AI配置'}, status=status.HTTP_400_BAD_REQUEST)
 
-            request_data = {
+            request_data = redact({
                 'method': api_request.method,
                 'url': api_request.url,
                 'headers': api_request.headers,
                 'params': api_request.params,
                 'body': api_request.body,
                 'description': api_request.description
-            }
+            })
 
             headers = {
                 'Authorization': f'Bearer {config.api_key}',

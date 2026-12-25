@@ -290,6 +290,7 @@ class TestCaseGenerationTaskSerializer(serializers.ModelSerializer):
 
 class TestCaseGenerationRequestSerializer(serializers.Serializer):
     """新的测试用例生成请求序列化器"""
+    project = serializers.IntegerField(min_value=1, required=False, allow_null=True)
     title = serializers.CharField(max_length=200, required=False, allow_blank=True, help_text="任务标题")
     requirement_text = serializers.CharField(required=False, allow_blank=True, help_text="需求描述")
     feishu_source_url = serializers.CharField(max_length=2048, required=False)

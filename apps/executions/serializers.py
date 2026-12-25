@@ -33,7 +33,8 @@ class TestRunSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = TestRun
-        fields = ('id', 'name', 'status', 'assignee', 'progress', 'run_cases')
+        read_only_fields = ('project',)
+        fields = ('id', 'name', 'project', 'status', 'assignee', 'progress', 'run_cases')
     
     def get_progress(self, obj):
         return obj.progress_stats
@@ -42,17 +43,19 @@ class TestRunSerializer(serializers.ModelSerializer):
 class TestPlanSerializer(serializers.ModelSerializer):
     creator = UserSimpleSerializer(read_only=True)
     projects = serializers.StringRelatedField(many=True, read_only=True)
+    project_ids = serializers.PrimaryKeyRelatedField(source='projects', many=True, read_only=True)
     version = serializers.StringRelatedField()
 
     class Meta:
         model = TestPlan
-        fields = ('id', 'name', 'projects', 'version', 'creator', 'created_at', 'is_active')
+        fields = ('id', 'name', 'projects', 'project_ids', 'version', 'creator', 'created_at', 'is_active')
 
 
 class TestPlanDetailSerializer(serializers.ModelSerializer):
     test_runs = TestRunSerializer(many=True, read_only=True)
     creator = UserSimpleSerializer(read_only=True)
     projects = serializers.StringRelatedField(many=True, read_only=True)
+    project_ids = serializers.PrimaryKeyRelatedField(source='projects', many=True, read_only=True)
     version = serializers.StringRelatedField()
     testcases = serializers.SerializerMethodField()
 
@@ -76,4 +79,5 @@ class TestPlanDetailSerializer(serializers.ModelSerializer):
 class TestRunCaseSerializer(serializers.ModelSerializer):
     class Meta:
         model = TestRunCase
+        read_only_fields = ['executed_by', 'executed_at']
         fields = '__all__'

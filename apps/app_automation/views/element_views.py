@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """APP元素管理视图"""
+from ..utils.image_helpers import new_image, template_file
+from apps.governance.policy import ProjectAccessMixin
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -19,7 +21,7 @@ from ..serializers import AppElementSerializer
 logger = logging.getLogger(__name__)
 
 
-class AppElementViewSet(viewsets.ModelViewSet):
+class AppElementViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """APP元素管理 ViewSet"""
     queryset = AppElement.objects.filter(is_active=True)
     serializer_class = AppElementSerializer
@@ -33,39 +35,23 @@ class AppElementViewSet(viewsets.ModelViewSet):
         serializer.save(created_by=self.request.user)
     
     def perform_destroy(self, instance):
-        """
-        删除元素时同时删除物理文件
-        """
-        # 如果是图片类型，删除物理文件
-        if instance.element_type == 'image' and instance.config:
-            image_path = instance.config.get('image_path')
-            if image_path:
-                try:
-                    # 构造完整文件路径
-                    template_base = self.get_template_base_path()
-                    file_path = template_base / image_path
-                    
-                    # 删除文件
-                    if file_path.exists():
-                        file_path.unlink()
-                        logger.info(f"删除图片文件: {file_path}")
-                    else:
-                        logger.warning(f"图片文件不存在: {file_path}")
-                except Exception as e:
-                    logger.error(f"删除图片文件失败: {str(e)}")
-                    # 继续删除数据库记录，即使文件删除失败
-        
-        # 删除数据库记录
+        from django.db import transaction
+        path = (instance.config or {}).get('image_path')
         instance.delete()
-    
-    def get_queryset(self):
+        if path:
+            def cleanup():
+                if not AppElement.objects.filter(config__image_path=path).exists():
+                    template_file(path).unlink(missing_ok=True)
+            transaction.on_commit(cleanup, robust=True)
+
+    def base_queryset(self):
         """
         自定义查询集，支持名称和标签搜索
         
         - 名称：模糊匹配（LIKE）
         - 标签：精确匹配 JSONField 数组中的元素
         """
-        queryset = super().get_queryset()
+        queryset = super().base_queryset()
         
         # 获取搜索关键词
         search = self.request.query_params.get('search', '').strip()
@@ -126,6 +112,7 @@ class AppElementViewSet(viewsets.ModelViewSet):
         
         # 获取参数
         category = request.data.get('category', 'common')
+        file_path = new_image(request, category, Path(file_obj.name).suffix)
         element_id = request.data.get('element_id')  # 编辑模式时传递，用于排除自身
         
         try:
@@ -138,7 +125,7 @@ class AppElementViewSet(viewsets.ModelViewSet):
             file_obj.seek(0)
             
             # ✅ 业务逻辑内联：检查是否重复（排除当前元素）
-            query = AppElement.objects.filter(
+            query = self.get_queryset().filter(
                 config__file_hash=file_hash,
                 is_active=True
             )
@@ -163,22 +150,12 @@ class AppElementViewSet(viewsets.ModelViewSet):
                     }
                 }, status=status.HTTP_400_BAD_REQUEST)
             
-            # ✅ 业务逻辑内联：保存图片到 Template 目录
-            template_base = self.get_template_base_path()
-            category_path = template_base / category
-            category_path.mkdir(parents=True, exist_ok=True)
-            
-            # 使用原始文件名
-            file_path = category_path / file_obj.name
-            
-            # 保存文件
-            with open(file_path, 'wb+') as destination:
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            with file_path.open('xb') as destination:
                 for chunk in file_obj.chunks():
                     destination.write(chunk)
-            
-            # 构建相对路径（直接返回 category/filename.png）
-            relative_path = f"{category}/{file_obj.name}"
-            
+            relative_path = f"{category}/{file_path.name}"
+
             logger.info(f"用户 {request.user.username} 上传图片: {relative_path}, 哈希: {file_hash}")
             
             return Response({
@@ -219,11 +196,13 @@ class AppElementViewSet(viewsets.ModelViewSet):
                     'data': []
                 })
             
+            from collections import Counter
+            visible = self.get_queryset().filter(element_type='image').values_list('config__image_path', flat=True)
+            counts = Counter(name.split('/')[0] for name in visible if isinstance(name, str))
             categories = []
             for item in template_base.iterdir():
-                if item.is_dir():
-                    # 计算目录下的图片数量
-                    image_count = sum(1 for f in item.iterdir() if f.is_file() and f.suffix.lower() in ['.png', '.jpg', '.jpeg'])
+                if item.is_dir() and not item.is_symlink():
+                    image_count = counts[item.name]
                     
                     categories.append({
                         'name': item.name,
@@ -386,7 +365,7 @@ class AppElementViewSet(viewsets.ModelViewSet):
         
         # ✅ 业务逻辑内联：从 Template 目录构造完整文件路径
         template_base = self.get_template_base_path()
-        file_path = template_base / image_path
+        file_path = template_file(image_path)
         
         if not file_path.exists():
             return Response({
@@ -396,7 +375,9 @@ class AppElementViewSet(viewsets.ModelViewSet):
             }, status=status.HTTP_404_NOT_FOUND)
         
         try:
-            return FileResponse(open(file_path, 'rb'), content_type='image/png')
+            response = FileResponse(file_path.open('rb'))
+            response['Cache-Control'] = 'private, no-store'
+            return response
         except Exception as e:
             logger.error(f"读取图片失败: {str(e)}")
             return Response({
@@ -458,7 +439,7 @@ class AppElementViewSet(viewsets.ModelViewSet):
             buffer.seek(0)
             
             # 检查重复
-            existing = AppElement.objects.filter(
+            existing = self.get_queryset().filter(
                 config__file_hash=file_hash,
                 is_active=True
             ).first()
@@ -477,21 +458,12 @@ class AppElementViewSet(viewsets.ModelViewSet):
                     }
                 }, status=status.HTTP_400_BAD_REQUEST)
             
-            # 保存文件（统一使用 Template 目录）
-            base_path = self.get_template_base_path()
-            category_path = base_path / category
-            category_path.mkdir(parents=True, exist_ok=True)
-            
-            # 使用元素名称 + 时间戳作为文件名
-            filename = f"{element_name}_{int(time.time())}.png"
-            file_path = category_path / filename
-            
-            with open(file_path, 'wb') as f:
+            file_path = new_image(request, category, '.png')
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            with file_path.open('xb') as f:
                 f.write(buffer.getvalue())
-            
-            # 构建相对路径
-            relative_path = f"{category}/{filename}"
-            
+            relative_path = f"{category}/{file_path.name}"
+
             logger.info(f"用户 {request.user.username} 裁剪图片: {relative_path}, 哈希: {file_hash}")
             
             return Response({

@@ -59,6 +59,13 @@ class ListProjectsToolTest(ToolBase):
         key = f'mcp:tool:list_projects:{self.user.id}:20:0'
         self.assertIsNotNone(cache.get(key))
 
+    def test_cached_projects_recheck_membership(self):
+        self.project.members.add(self.other)
+        ctx, _ = ctx_with_jwt(self.other)
+        self.assertEqual(mcp_tools.list_projects(ctx)['total'], 1)
+        self.project.members.remove(self.other)
+        self.assertEqual(mcp_tools.list_projects(ctx)['items'], [])
+
     def test_cache_isolated_per_user(self):
         mcp_tools.list_projects(self.ctx)
         other_ctx, _ = ctx_with_jwt(self.other)

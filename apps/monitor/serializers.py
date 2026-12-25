@@ -49,23 +49,24 @@ def merge_config(existing, incoming):
 
 
 class MonitorTargetSerializer(serializers.ModelSerializer):
+    def validate(self, attrs):
+        user = self.context['request'].user
+        for key in ('primary_channels', 'secondary_channels'):
+            if not user.is_superuser and any(c.created_by_id != user.pk for c in attrs.get(key, [])):
+                raise serializers.ValidationError('无权使用所选通知渠道')
+        return attrs
+
     class Meta:
         model = MonitorTarget
         fields = '__all__'
         read_only_fields = (
-            'status', 'last_check_at', 'consecutive_failures',
+            'created_by', 'status', 'last_check_at', 'consecutive_failures',
             'next_check_at', 'created_at', 'updated_at',
         )
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        # retrieve（详情/编辑）返回明文，便于查看与修改；list/看板掩码敏感键
-        view = self.context.get('view')
-        action = getattr(view, 'action', None)
-        if action == 'retrieve':
-            data['check_config'] = instance.get_decrypted_check_config()
-        else:
-            data['check_config'] = mask_secrets(data.get('check_config') or {})
+        data['check_config'] = mask_secrets(data.get('check_config') or {})
         return data
 
     def update(self, instance, validated_data):
@@ -81,17 +82,11 @@ class NotificationChannelSerializer(serializers.ModelSerializer):
     class Meta:
         model = NotificationChannel
         fields = '__all__'
-        read_only_fields = ('created_at', 'updated_at')
+        read_only_fields = ('created_by', 'created_at', 'updated_at')
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        # retrieve（编辑回显）返回明文配置；list 等掩码敏感键
-        view = self.context.get('view')
-        action = getattr(view, 'action', None)
-        if action == 'retrieve':
-            data['config'] = instance.get_decrypted_config()
-        else:
-            data['config'] = mask_secrets(data.get('config') or {})
+        data['config'] = mask_secrets(data.get('config') or {})
         return data
 
     def update(self, instance, validated_data):

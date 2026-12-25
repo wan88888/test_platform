@@ -15,6 +15,9 @@ def parse_csv(value):
 SECRET_KEY = config('SECRET_KEY', default='django-insecure-your-secret-key-here')
 
 DEBUG = config('DEBUG', default=True, cast=bool)
+if not DEBUG and (not SECRET_KEY or SECRET_KEY.startswith('django-insecure-')):
+    from django.core.exceptions import ImproperlyConfigured
+    raise ImproperlyConfigured('生产环境必须配置独立的 SECRET_KEY')
 
 # 根据DEBUG模式设置ALLOWED_HOSTS，生产环境不应使用通配符
 if DEBUG:
@@ -86,6 +89,7 @@ LOCAL_APPS = [
     'apps.ui_automation.apps.UiAutomationConfig',
     'apps.app_automation.apps.AppAutomationConfig',  # APP自动化测试
     'apps.core',
+    'apps.governance',
     'apps.data_factory',
     'apps.llm_judge',
     'apps.monitor',  # 监控中心
@@ -103,9 +107,9 @@ MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
-    'backend.middleware.DisableCSRFMiddleware',  # 添加CSRF禁用中间件
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'apps.governance.audit.AuditMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -292,13 +296,7 @@ if DEBUG:
     ]
 else:
     # 生产环境 CORS 配置
-    if parsed_cors_origins:
-        # 如果配置了 CORS_ALLOWED_ORIGINS，使用配置的值
-        CORS_ALLOWED_ORIGINS = parsed_cors_origins
-    else:
-        # 如果未配置，允许所有来源（可根据需求调整）
-        CORS_ALLOW_ALL_ORIGINS = True
-
+    CORS_ALLOWED_ORIGINS = parsed_cors_origins
     CORS_ALLOW_CREDENTIALS = True
     CORS_ALLOW_HEADERS = [
         'accept',
@@ -586,3 +584,8 @@ PERF_ARTIFACT_RETENTION_DAYS = config('PERF_ARTIFACT_RETENTION_DAYS', default=30
 
 # 压力机自监控告警阈值
 PERF_LOAD_GEN_CPU_WARN = config('PERF_LOAD_GEN_CPU_WARN', default=85.0, cast=float)
+
+# Production application credentials never include the collector's signing key.
+AUDIT_STORE_URL = config('AUDIT_STORE_URL', default='').rstrip('/')
+AUDIT_STORE_TOKEN = config('AUDIT_STORE_TOKEN', default='')
+AUDIT_STORE_LOCAL = BASE_DIR / '.local' / 'audit-archive' if DEBUG and not AUDIT_STORE_URL else None

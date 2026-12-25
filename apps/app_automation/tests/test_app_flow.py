@@ -6,7 +6,8 @@ import os
 import logging
 import pytest
 import allure
-from apps.app_automation.models import AppTestCase, AppTestExecution
+from apps.app_automation.device_access import authorized_case
+from apps.app_automation.models import AppTestExecution
 from apps.app_automation.utils.airtest_base import AirtestBase
 from apps.app_automation.runners.ui_flow_runner import UiFlowRunner
 
@@ -78,8 +79,9 @@ class TestAppFlow:
     """APP UI Flow 测试类"""
     
     @pytest.fixture(scope="class")
-    def airtest(self, device_id, username):
+    def airtest(self, device_id, username, execution_id, test_case_id):
         """Airtest 基础环境"""
+        authorized_case(execution_id, test_case_id, device_id, os.environ.get('APP_DEVICE_LEASE'))
         airtest_base = AirtestBase(device_id=device_id, username=username)
         
         # 设置环境
@@ -92,10 +94,10 @@ class TestAppFlow:
         airtest_base.teardown_airtest()
     
     @allure.story("执行UI Flow")
-    def test_execute_ui_flow(self, test_case_id, package_name, execution_id, airtest, username):
+    def test_execute_ui_flow(self, test_case_id, package_name, execution_id, device_id, airtest, username):
         """执行 UI Flow 测试"""
         # 获取测试用例
-        test_case = AppTestCase.objects.get(id=test_case_id)
+        test_case = authorized_case(execution_id, test_case_id, device_id, os.environ.get('APP_DEVICE_LEASE'))
         allure.dynamic.title(f"用例名称: {test_case.name}")
         allure.dynamic.suite("APP自动化测试")
         
@@ -110,7 +112,7 @@ class TestAppFlow:
             )
         
         # 执行 UI Flow
-        runner = UiFlowRunner(username=username)
+        runner = UiFlowRunner(username=username, test_case=test_case)
         
         if isinstance(test_case.ui_flow, list):
             ui_flow = test_case.ui_flow

@@ -6,6 +6,9 @@ DefaultRouter + ModelViewSet + FlexiblePageNumberPagination + IsAuthenticated。
 这里所有"会真的打流量"的入口（execute/debug/run-now）都必须先过 preflight，
 它是平台唯一的护栏：并发上限、时长上限、禁压主机、并发执行数都在那里卡。
 """
+from apps.api_testing.redaction import redact
+from apps.governance.access import scoped, require
+from apps.governance.policy import ProjectAccessMixin
 import csv
 import io
 import json
@@ -129,7 +132,7 @@ class FlexiblePageNumberPagination(PageNumberPagination):
 # ====================================================================== #
 # 项目
 # ====================================================================== #
-class PerfProjectViewSet(viewsets.ModelViewSet):
+class PerfProjectViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """压测项目"""
 
     queryset = PerfProject.objects.all().select_related('owner').prefetch_related('members')
@@ -141,11 +144,11 @@ class PerfProjectViewSet(viewsets.ModelViewSet):
     search_fields = ['name', 'description']
     ordering_fields = ['created_at', 'updated_at', 'name']
 
-    def get_queryset(self):
+    def base_queryset(self):
         # 注解场景/执行计数，避免序列化器逐项目 count() 的 N+1。
         # 两个 Count 必须 distinct，否则 JOIN 会产生笛卡尔积放大。
         from django.db.models import Count
-        return super().get_queryset().annotate(
+        return super().base_queryset().annotate(
             scenario_count_anno=Count('scenarios', distinct=True),
             execution_count_anno=Count('executions', distinct=True),
         )
@@ -191,7 +194,7 @@ class PerfProjectViewSet(viewsets.ModelViewSet):
 # ====================================================================== #
 # 场景
 # ====================================================================== #
-class PerfScenarioViewSet(viewsets.ModelViewSet):
+class PerfScenarioViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """压测场景"""
 
     queryset = PerfScenario.objects.all().select_related('project', 'created_by')
@@ -207,8 +210,8 @@ class PerfScenarioViewSet(viewsets.ModelViewSet):
             return PerfScenarioListSerializer
         return PerfScenarioSerializer
 
-    def get_queryset(self):
-        qs = super().get_queryset()
+    def base_queryset(self):
+        qs = super().base_queryset()
         if self.action == 'list':
             # 列表需要"最近一次执行"摘要。用关联子查询注解而非逐场景查询，
             # 把 PerfScenarioListSerializer.get_last_execution 的 N+1 收敛为单条 SQL。
@@ -249,11 +252,14 @@ class PerfScenarioViewSet(viewsets.ModelViewSet):
         if not isinstance(steps, list):
             return Response({'error': 'steps 必须是数组'}, status=status.HTTP_400_BAD_REQUEST)
 
+        existing = scenario.steps.in_bulk()
         cleaned = []
         referenced_file_ids = set()
         for idx, raw in enumerate(steps):
             payload = dict(raw or {})
-            payload.pop('id', None)
+            step_id = payload.pop('id', None)
+            if step_id is not None and (type(step_id) is not int or step_id not in existing):
+                raise ValidationError('步骤不属于当前场景或已变更，请刷新')
             # 步骤必须归属到当前场景：无论前端是否携带 scenario 字段都强制注入，
             # 避免“该字段是必填项”类 400（历史上曾因服务端热重载滞后而短暂出现）。
             payload['scenario'] = scenario.id
@@ -278,7 +284,7 @@ class PerfScenarioViewSet(viewsets.ModelViewSet):
                         referenced_file_ids.add(int(item['file_id']))
                     except (TypeError, ValueError):
                         pass
-            serializer = PerfScenarioStepSerializer(data=payload)
+            serializer = PerfScenarioStepSerializer(existing.get(step_id), data=payload)
             if not serializer.is_valid():
                 return Response(
                     {'error': f'第 {idx + 1} 个步骤校验失败', 'detail': serializer.errors},
@@ -303,6 +309,7 @@ class PerfScenarioViewSet(viewsets.ModelViewSet):
             PerfScenarioStep.objects.bulk_create(
                 [PerfScenarioStep(**item) for item in cleaned])
 
+        scenario.refresh_from_db()
         log_operation('UPDATE', 'SCENARIO', scenario.id, scenario.name, request.user,
                       description=f'更新步骤（共 {len(cleaned)} 个）')
         return Response(PerfScenarioSerializer(
@@ -369,9 +376,9 @@ class PerfScenarioViewSet(viewsets.ModelViewSet):
 
         from apps.api_testing.models import ApiRequest
 
-        api_requests = list(ApiRequest.objects.filter(
+        api_requests = list(scoped(ApiRequest.objects.all(), request.user, 'manage').filter(
             id__in=request_ids, request_type='HTTP'))
-        if not api_requests:
+        if not api_requests or len(api_requests) != len(set(request_ids)):
             return Response({'error': '未找到可导入的 HTTP 接口用例（WebSocket 用例不支持压测）'},
                             status=status.HTTP_400_BAD_REQUEST)
 
@@ -385,7 +392,7 @@ class PerfScenarioViewSet(viewsets.ModelViewSet):
         created = []
         warnings = []
         for offset, api in enumerate(api_requests):
-            raw_body = api.body if isinstance(api.body, dict) else {}
+            raw_body = redact(api.body) if isinstance(api.body, dict) else {}
             body_kind = (raw_body.get('type') or 'none').lower()
             # api_testing 的 body 实际结构是 {'type': ..., 'data': ...}（历史缺陷：
             # 此处曾读 'content' 导致 POST/PUT 的 JSON 请求体全部丢失）。
@@ -419,7 +426,7 @@ class PerfScenarioViewSet(viewsets.ModelViewSet):
 
             # keep 模式：把字面 base_url/ 前缀归一化为 {{base_url}}/，
             # 运行时由 VariableContext 解析场景 env_config.base_url。
-            step_url = api.url
+            step_url = redact(api.url)
             if base_url_mode == 'replace':
                 step_url = rewrite_base_url_token(step_url, base_url)
             else:
@@ -434,8 +441,8 @@ class PerfScenarioViewSet(viewsets.ModelViewSet):
                 # 落库前折叠冗余双斜杠（{{base_url}}/jar//login -> {{base_url}}/jar/login），
                 # 避免执行时 base_url+path 拼出错误地址；scheme 的 :// 保留。
                 url=collapse_redundant_slashes(step_url),
-                headers=api.headers if isinstance(api.headers, dict) else {},
-                params=api.params if isinstance(api.params, dict) else {},
+                headers=redact(api.headers) if isinstance(api.headers, dict) else {},
+                params=redact(api.params) if isinstance(api.params, dict) else {},
                 body_type=body_type_map.get(body_kind, 'NONE'),
                 body=body_text,
                 files=step_files,
@@ -559,7 +566,7 @@ class PerfScenarioViewSet(viewsets.ModelViewSet):
 # ====================================================================== #
 # 步骤（单条 CRUD，配合前端行内编辑）
 # ====================================================================== #
-class PerfScenarioStepViewSet(viewsets.ModelViewSet):
+class PerfScenarioStepViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = PerfScenarioStep.objects.all().select_related('scenario')
     serializer_class = PerfScenarioStepSerializer
     permission_classes = [IsAuthenticated]
@@ -602,7 +609,7 @@ def _ensure_report_file(execution):
     return None, '报告文件已被清理且重建失败，请重新生成报告'
 
 
-class PerfExecutionViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
+class PerfExecutionViewSet(ProjectAccessMixin, mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
     """压测执行：只读 + 删除。执行记录不允许改，它是审计凭据。"""
 
     queryset = PerfExecution.objects.all().select_related(
@@ -619,8 +626,8 @@ class PerfExecutionViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewS
             return PerfExecutionListSerializer
         return PerfExecutionDetailSerializer
 
-    def get_queryset(self):
-        qs = super().get_queryset()
+    def base_queryset(self):
+        qs = super().base_queryset()
         if self.action == 'retrieve':
             return qs.prefetch_related('request_stats')
         return qs
@@ -724,7 +731,10 @@ class PerfExecutionViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewS
         if not abs_path:
             return Response({'error': error}, status=status.HTTP_404_NOT_FOUND)
         with open(abs_path, 'r', encoding='utf-8') as fh:
-            return HttpResponse(fh.read(), content_type='text/html; charset=utf-8')
+            response = HttpResponse(fh.read(), content_type='text/html; charset=utf-8')
+            response['Cache-Control'] = 'private, no-store'
+            response['Referrer-Policy'] = 'no-referrer'
+            return response
 
     @action(detail=True, methods=['get'], url_path='ai-analysis')
     def ai_analysis(self, request, pk=None):
@@ -876,8 +886,8 @@ class PerfExecutionViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewS
             return Response({'error': '一次最多对比 5 次执行'},
                             status=status.HTTP_400_BAD_REQUEST)
 
-        executions = list(PerfExecution.objects.filter(id__in=ids).select_related('scenario'))
-        if len(executions) < 2:
+        executions = list(scoped(PerfExecution.objects.all(), request.user).filter(id__in=ids).select_related('scenario'))
+        if len(executions) != len(ids):
             return Response({'error': '所选执行记录不存在'}, status=status.HTTP_404_NOT_FOUND)
         # 保持用户传入的顺序，第一条作为对比基准
         executions.sort(key=lambda e: ids.index(e.id))
@@ -889,7 +899,7 @@ class PerfExecutionViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewS
     def dashboard(self, request):
         """压测总览：近 30 天概况 + 当前运行中列表。"""
         since = timezone.now() - timedelta(days=30)
-        qs = PerfExecution.objects.filter(created_at__gte=since)
+        qs = self.get_queryset().filter(created_at__gte=since)
         project_id = request.query_params.get('project')
         if project_id:
             qs = qs.filter(project_id=project_id)
@@ -898,7 +908,7 @@ class PerfExecutionViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewS
         evaluated = finished.exclude(sla_result='NOT_EVALUATED')
         passed = evaluated.filter(sla_result='PASSED').count()
 
-        running = PerfExecution.objects.filter(
+        running = self.get_queryset().filter(
             status__in=PerfExecution.ACTIVE_STATUSES).select_related('scenario')
         if project_id:
             running = running.filter(project_id=project_id)
@@ -925,7 +935,7 @@ class PerfExecutionViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewS
 # ====================================================================== #
 # 基线
 # ====================================================================== #
-class PerfBaselineViewSet(viewsets.ModelViewSet):
+class PerfBaselineViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = PerfBaseline.objects.all().select_related('scenario', 'execution', 'set_by')
     serializer_class = PerfBaselineSerializer
     permission_classes = [IsAuthenticated]
@@ -947,7 +957,7 @@ class PerfBaselineViewSet(viewsets.ModelViewSet):
         if not execution_id:
             return Response({'error': '缺少 execution_id'},
                             status=status.HTTP_400_BAD_REQUEST)
-        execution = PerfExecution.objects.filter(id=execution_id).first()
+        execution = scoped(PerfExecution.objects.all(), request.user).filter(id=execution_id).first()
         if not execution:
             return Response({'error': '执行记录不存在'}, status=status.HTTP_404_NOT_FOUND)
         if execution.status != 'COMPLETED':
@@ -973,7 +983,7 @@ class PerfBaselineViewSet(viewsets.ModelViewSet):
     def compare(self, request):
         """执行 vs 基线：判断是否劣化。"""
         execution_id = request.query_params.get('execution_id')
-        execution = PerfExecution.objects.filter(id=execution_id).select_related(
+        execution = scoped(PerfExecution.objects.all(), request.user).filter(id=execution_id).select_related(
             'scenario').first()
         if not execution:
             return Response({'error': '执行记录不存在'}, status=status.HTTP_404_NOT_FOUND)
@@ -1025,7 +1035,7 @@ class PerfBaselineViewSet(viewsets.ModelViewSet):
 # ====================================================================== #
 # 数据文件
 # ====================================================================== #
-class PerfDataFileViewSet(viewsets.ModelViewSet):
+class PerfDataFileViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = PerfDataFile.objects.all().select_related('project', 'uploaded_by')
     serializer_class = PerfDataFileSerializer
     permission_classes = [IsAuthenticated]
@@ -1256,7 +1266,7 @@ class PerfDataFileViewSet(viewsets.ModelViewSet):
 # ====================================================================== #
 # 定时任务
 # ====================================================================== #
-class PerfScheduledTaskViewSet(viewsets.ModelViewSet):
+class PerfScheduledTaskViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = PerfScheduledTask.objects.all().select_related(
         'scenario', 'scenario__project', 'created_by')
     serializer_class = PerfScheduledTaskSerializer
@@ -1267,8 +1277,8 @@ class PerfScheduledTaskViewSet(viewsets.ModelViewSet):
     search_fields = ['name', 'description']
     ordering_fields = ['created_at', 'next_run_at']
 
-    def get_queryset(self):
-        qs = super().get_queryset()
+    def base_queryset(self):
+        qs = super().base_queryset()
         project_id = self.request.query_params.get('project')
         if project_id:
             qs = qs.filter(scenario__project_id=project_id)
@@ -1416,7 +1426,7 @@ class PerfComparisonReportViewSet(viewsets.ViewSet):
         }
 
     def list(self, request):
-        qs = PerfComparisonReport.objects.select_related('created_by')
+        qs = scoped(PerfComparisonReport.objects.all(), request.user).select_related('created_by')
         project_id = request.query_params.get('project')
         if project_id:
             qs = qs.filter(project_id=project_id)
@@ -1425,7 +1435,7 @@ class PerfComparisonReportViewSet(viewsets.ViewSet):
         return Response({'items': [self._brief(r) for r in rows], 'total': total})
 
     def retrieve(self, request, pk=None):
-        report = PerfComparisonReport.objects.filter(id=pk).select_related('created_by').first()
+        report = scoped(PerfComparisonReport.objects.all(), request.user).filter(id=pk).select_related('created_by').first()
         if not report:
             return Response({'error': '对照报告不存在'}, status=status.HTTP_404_NOT_FOUND)
         data = self._brief(report)
@@ -1434,7 +1444,9 @@ class PerfComparisonReportViewSet(viewsets.ViewSet):
         return Response(data)
 
     def destroy(self, request, pk=None):
-        deleted, _ = PerfComparisonReport.objects.filter(id=pk).delete()
+        rows = scoped(PerfComparisonReport.objects.filter(id=pk), request.user)
+        require(request, 'perf', rows.values_list('project_id', flat=True))
+        deleted, _ = rows.delete()
         if not deleted:
             return Response({'error': '对照报告不存在'}, status=status.HTTP_404_NOT_FOUND)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -1451,9 +1463,12 @@ class PerfComparisonReportViewSet(viewsets.ViewSet):
                             status=status.HTTP_400_BAD_REQUEST)
 
         project_id = request.data.get('project_id')
-        executions = list(PerfExecution.objects.filter(id__in=ids).select_related('scenario'))
+        executions = list(scoped(PerfExecution.objects.all(), request.user).filter(id__in=ids).select_related('scenario'))
         if len(executions) < len(ids):
             return Response({'error': '所选执行记录不存在'}, status=status.HTTP_404_NOT_FOUND)
+        require(request, 'perf', {e.project_id for e in executions})
+        if len({e.project_id for e in executions}) != 1:
+            raise ValidationError('不支持跨项目保存对照报告')
         if project_id and any(str(e.project_id) != str(project_id) for e in executions):
             return Response({'error': '存在不属于该项目的执行记录'},
                             status=status.HTTP_400_BAD_REQUEST)

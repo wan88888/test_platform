@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """APP自动化配置管理视图"""
+from apps.governance.policy import AdminWrite
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -14,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 class AppConfigViewSet(viewsets.ViewSet):
     """APP测试配置视图集"""
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AdminWrite]
     
     @action(detail=False, methods=['get'])
     def current(self, request):

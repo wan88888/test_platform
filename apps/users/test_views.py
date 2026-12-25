@@ -69,6 +69,8 @@ def test_register(request):
             position=data.get('position', '')
         )
 
+        from django.contrib.auth import login
+        login(request, user)
         # 生成 JWT token
         from rest_framework_simplejwt.tokens import RefreshToken
         refresh = RefreshToken.for_user(user)

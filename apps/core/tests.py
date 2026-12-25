@@ -11,7 +11,7 @@ class NotificationConfigApiTests(APITestCase):
 
     def setUp(self):
         self.client = APIClient()
-        self.user = User.objects.create_user(username='core_tester', password='pass123456')
+        self.user = User.objects.create_user(username='core_tester', password='pass123456', is_superuser=True)
         self.client.force_authenticate(self.user)
         self.list_url = reverse('unified-notification-config-list')
 
@@ -113,3 +113,21 @@ class NotificationConfigApiTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 1)
         self.assertEqual(response.data[0]['name'], '启用')
+
+    def test_bot_secrets_hidden_and_only_superuser_can_change(self):
+        secret = 'https://example.test/private-webhook'
+        config = UnifiedNotificationConfig.objects.create(
+            name='飞书', config_type='webhook_feishu', created_by=self.user,
+            webhook_bots={'feishu': {'webhook_url': secret, 'enabled': True}})
+        url = reverse('unified-notification-config-detail', args=[config.pk])
+        response = self.client.get(url)
+        self.assertNotIn(secret, response.content.decode())
+        self.assertEqual(self.client.patch(url, {'webhook_bots': response.data['webhook_bots']},
+                                          format='json').status_code, 200)
+        config.refresh_from_db()
+        self.assertEqual(config.webhook_bots['feishu']['webhook_url'], secret)
+        staff = User.objects.create(username='staff', is_staff=True)
+        self.client.force_authenticate(staff)
+        self.assertNotIn('webhook_bots', self.client.get(url).data)
+        self.assertEqual(self.client.patch(url, {'name': 'other'}).status_code, 403)
+        self.assertEqual(self.client.delete(url).status_code, 403)

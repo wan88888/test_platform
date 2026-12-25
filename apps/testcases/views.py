@@ -1,3 +1,5 @@
+from apps.governance.access import allowed
+from apps.governance.policy import ProjectAccessMixin
 from django.http import FileResponse
 from rest_framework import generics, permissions, status, pagination
 from rest_framework.response import Response
@@ -29,11 +31,9 @@ class TestCaseImportRecordPagination(pagination.PageNumberPagination):
 
 
 def get_user_accessible_projects(user):
-    return Project.objects.filter(
-        models.Q(owner=user) | models.Q(members=user)
-    ).distinct()
+    return allowed(user, 'projects')
 
-class TestCaseListCreateView(generics.ListCreateAPIView):
+class TestCaseListCreateView(ProjectAccessMixin, generics.ListCreateAPIView):
     queryset = TestCase.objects.all()
     permission_classes = [permissions.IsAuthenticated]
     pagination_class = TestCasePagination
@@ -48,7 +48,7 @@ class TestCaseListCreateView(generics.ListCreateAPIView):
             return TestCaseCreateSerializer
         return TestCaseListSerializer
 
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
         accessible_projects = get_user_accessible_projects(user)
         queryset = TestCase.objects.filter(
@@ -71,40 +71,14 @@ class TestCaseListCreateView(generics.ListCreateAPIView):
         return get_user_accessible_projects(user)
     
     def perform_create(self, serializer):
-        user = self.request.user
-        project_id = self.request.data.get('project_id')
-        
-        # 获取用户有权限的项目
-        accessible_projects = self.get_user_accessible_projects(user)
-        
-        if project_id:
-            # 检查指定的项目是否存在且用户有权限
-            try:
-                project = accessible_projects.get(id=project_id)
-            except Project.DoesNotExist:
-                # 如果指定项目不存在或无权限，使用第一个可访问的项目
-                project = accessible_projects.first()
-                if not project:
-                    # 如果用户没有任何项目，创建默认项目
-                    project = Project.objects.create(
-                        name="默认项目",
-                        owner=user,
-                        description='系统自动创建的默认项目'
-                    )
-        else:
-            # 没有指定项目，使用第一个可访问的项目
-            project = accessible_projects.first()
-            if not project:
-                # 如果用户没有任何项目，创建默认项目
-                project = Project.objects.create(
-                    name="默认项目",
-                    owner=user,
-                    description='系统自动创建的默认项目'
-                )
-        
-        serializer.save(author=user, project=project)
+        from rest_framework.exceptions import ValidationError
+        pk = serializer.validated_data.get('project_id')
+        if not pk:
+            raise ValidationError('请选择所属项目')
+        serializer.save(author=self.request.user, project=allowed(self.request.user, 'projects', 'edit').get(pk=pk))
 
-class TestCaseDetailView(generics.RetrieveUpdateDestroyAPIView):
+
+class TestCaseDetailView(ProjectAccessMixin, generics.RetrieveUpdateDestroyAPIView):
     queryset = TestCase.objects.all()
     permission_classes = [permissions.IsAuthenticated]
     
@@ -113,7 +87,7 @@ class TestCaseDetailView(generics.RetrieveUpdateDestroyAPIView):
             return TestCaseUpdateSerializer
         return TestCaseSerializer
     
-    def get_queryset(self):
+    def base_queryset(self):
         user = self.request.user
         accessible_projects = get_user_accessible_projects(user)
         return TestCase.objects.filter(
@@ -128,24 +102,6 @@ class TestCaseDetailView(generics.RetrieveUpdateDestroyAPIView):
         """获取用户有权限访问的项目"""
         return get_user_accessible_projects(user)
     
-    def perform_update(self, serializer):
-        user = self.request.user
-        project_id = self.request.data.get('project_id')
-        
-        if project_id:
-            # 检查指定的项目是否存在且用户有权限
-            accessible_projects = self.get_user_accessible_projects(user)
-            try:
-                project = accessible_projects.get(id=project_id)
-                serializer.save(project=project)
-            except Project.DoesNotExist:
-                # 如果指定项目不存在或无权限，保持原项目不变
-                serializer.save()
-        else:
-            # 没有指定项目，保持原项目不变
-            serializer.save()
-
-
 class TestCaseImportTemplateDownloadView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
@@ -159,7 +115,7 @@ class TestCaseImportTemplateDownloadView(APIView):
         )
 
 
-class TestCaseImportRecordListCreateView(generics.ListCreateAPIView):
+class TestCaseImportRecordListCreateView(ProjectAccessMixin, generics.ListCreateAPIView):
     permission_classes = [permissions.IsAuthenticated]
     pagination_class = TestCaseImportRecordPagination
     parser_classes = [MultiPartParser, FormParser]
@@ -167,7 +123,7 @@ class TestCaseImportRecordListCreateView(generics.ListCreateAPIView):
     def get_serializer_class(self):
         return TestCaseImportRecordListSerializer
 
-    def get_queryset(self):
+    def base_queryset(self):
         return TestCaseImportRecord.objects.filter(
             project__in=get_user_accessible_projects(self.request.user)
         ).select_related('project', 'created_by')
@@ -205,13 +161,13 @@ class TestCaseImportRecordListCreateView(generics.ListCreateAPIView):
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
-class TestCaseImportRecordDetailView(generics.RetrieveAPIView):
+class TestCaseImportRecordDetailView(ProjectAccessMixin, generics.RetrieveAPIView):
     permission_classes = [permissions.IsAuthenticated]
     serializer_class = TestCaseImportRecordDetailSerializer
     queryset = TestCaseImportRecord.objects.select_related('project', 'created_by')
 
-    def get_queryset(self):
-        return super().get_queryset().filter(
+    def base_queryset(self):
+        return super().base_queryset().filter(
             project__in=get_user_accessible_projects(self.request.user)
         )
 

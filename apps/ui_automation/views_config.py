@@ -1,3 +1,4 @@
+from apps.governance.policy import AdminWrite
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -15,7 +16,7 @@ class EnvironmentConfigViewSet(viewsets.ViewSet):
     """
     UI自动化环境配置视图集
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AdminWrite]
 
     @action(detail=False, methods=['get'])
     def check_environment(self, request):
@@ -203,7 +204,7 @@ class AIIntelligentModeConfigViewSet(viewsets.ViewSet):
     """
     AI智能模式配置视图集 (Browser-use) - 使用ModelViewSet支持标准CRUD
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [AdminWrite]
     queryset = AIModelConfig.objects.filter(role='browser_use_text')
 
     def list(self, request):
@@ -465,7 +466,6 @@ class AIIntelligentModeConfigViewSet(viewsets.ViewSet):
         logger.info(f"模型类型: {config.model_type}")
         logger.info(f"模型名称: {config.model_name}")
         logger.info(f"API URL: {config.base_url}")
-        logger.info(f"API Key前缀: {config.api_key[:10]}..." if len(config.api_key) > 10 else f"API Key: {config.api_key}")
 
         if config.model_type == 'anthropic':
             # 智能体运行时统一用 ChatOpenAI 直连，Anthropic 原生协议（/v1/messages）走不通

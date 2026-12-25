@@ -5,6 +5,7 @@
    非法配置会一路带到子进程才炸，用户看到的是一条 FAILED 记录而不是表单报错。
 2. 场景变量里可能有密码/token，读接口要掩码，写接口要能「不传即保留原值」。
 """
+from apps.api_testing.redaction import redact, restore_masked
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
@@ -244,8 +245,27 @@ class PerfProjectSerializer(serializers.ModelSerializer):
 # 步骤 / 场景
 # ====================================================================== #
 class PerfScenarioStepSerializer(serializers.ModelSerializer):
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for key in ('url', 'headers', 'params', 'body'):
+            data[key] = redact(data[key])
+        return data
+
+    def validate(self, attrs):
+        scenario = attrs.get('scenario', getattr(self.instance, 'scenario', None))
+        if self.instance:
+            for key in ('url', 'headers', 'params', 'body'):
+                if key in attrs:
+                    attrs[key] = restore_masked(attrs[key], getattr(self.instance, key))
+        file_ids = {item['file_id'] for item in attrs.get('files', []) if item.get('file_id')}
+        if file_ids and PerfDataFile.objects.filter(pk__in=file_ids, project=scenario.project,
+                                                    file_type='UPLOAD').count() != len(file_ids):
+            raise serializers.ValidationError('步骤引用的文件不属于当前项目')
+        return attrs
+
     class Meta:
         model = PerfScenarioStep
+        read_only_fields = ['source_request']
         fields = ['id', 'scenario', 'order', 'name', 'enabled', 'source_request',
                   'method', 'url', 'headers', 'params', 'body_type', 'body', 'files',
                   'extractors', 'assertions', 'think_time', 'weight', 'is_setup']
@@ -452,6 +472,7 @@ class PerfScenarioSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
         data['variables'] = mask_secrets(data.get('variables') or [])
+        data['env_config'] = redact(data.get('env_config'))
         return data
 
     def create(self, validated_data):
@@ -460,6 +481,8 @@ class PerfScenarioSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         # 变量里的密文字段：前端回传掩码时保留原值，避免"编辑一次密码就丢"
+        if 'env_config' in validated_data:
+            validated_data['env_config'] = restore_masked(validated_data['env_config'], instance.env_config)
         if 'variables' in validated_data:
             validated_data['variables'] = merge_secret_values(
                 validated_data['variables'], instance.variables or [])

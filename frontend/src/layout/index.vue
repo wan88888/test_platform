@@ -233,6 +233,10 @@
 
           <!-- 配置中心模块菜单 -->
           <template v-else-if="currentModule === 'configuration'">
+            <el-menu-item index="/configuration/access">
+              <el-icon><UserFilled /></el-icon>
+              <span>项目权限与审计</span>
+            </el-menu-item>
             <el-sub-menu index="ai-case-generation">
               <template #title>
                 <el-icon><MagicStick /></el-icon>
@@ -434,6 +438,7 @@
 </template>
 
 <script setup>
+defineOptions({ name: 'AppLayout' })
 import { computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useUserStore } from '@/stores/user'
@@ -570,6 +575,7 @@ const breadcrumbTitle = computed(() => {
 
 
     // 配置中心
+    '/configuration/access': '项目权限与审计',
     '/configuration/ai-model': t('menu.aiModelConfig'),
     '/configuration/prompt-config': t('menu.promptConfig'),
     '/configuration/generation-config': t('menu.generationConfig'),

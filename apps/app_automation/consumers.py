@@ -1,3 +1,4 @@
+from apps.governance.sockets import can_subscribe
 import logging
 
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
@@ -8,6 +9,9 @@ logger = logging.getLogger(__name__)
 class AppExecutionConsumer(AsyncJsonWebsocketConsumer):
     async def connect(self):
         try:
+            if not await can_subscribe(self.scope, 'app_automation.AppTestExecution'):
+                await self.close(code=4403)
+                return
             self.execution_id = self.scope["url_route"]["kwargs"]["execution_id"]
             self.group_name = f"app_execution_{self.execution_id}"
             await self.channel_layer.group_add(self.group_name, self.channel_name)
@@ -27,6 +31,9 @@ class AppExecutionConsumer(AsyncJsonWebsocketConsumer):
 
     async def execution_update(self, event):
         try:
+            if not await can_subscribe(self.scope, 'app_automation.AppTestExecution'):
+                await self.close(code=4403)
+                return
             await self.send_json(event)
         except Exception as e:
             logger.error(f"WebSocket 推送消息失败: {e}")

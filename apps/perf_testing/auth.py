@@ -27,13 +27,10 @@ class ShareTokenAuthentication(BaseAuthentication):
         if execution.share_expires_at and execution.share_expires_at < timezone.now():
             raise NotAuthenticated('分享链接已过期')
         # 标记分享通道，供权限类识别（即使 executed_by 为空也能放行）
+        from django.contrib.auth.models import AnonymousUser
         request._perf_share_authed = True
-        user = execution.executed_by
-        if user is None:
-            # 无执行人时回退到匿名，权限类靠 _perf_share_authed 标志放行
-            from django.contrib.auth.models import AnonymousUser
-            return (AnonymousUser(), None)
-        return (user, None)
+        request._perf_share_execution = execution.pk
+        return (AnonymousUser(), None)
 
 
 class HasPerfShareTokenOrAuthenticated(BasePermission):
