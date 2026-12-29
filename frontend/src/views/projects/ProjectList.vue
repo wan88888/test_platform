@@ -34,22 +34,24 @@
         </el-row>
       </div>
       
-      <el-table :data="projects" v-loading="loading" style="width: 100%">
-        <el-table-column prop="name" :label="$t('project.projectName')" min-width="200">
+      <DataTable ref="grid" name="projects" :columns="columns" :filters="filters" @apply="restoreView" :data="projects" v-loading="loading" style="width: 100%">
+
+          <template #default="{ shown,column }">
+          <el-table-column fixed="left" prop="name" :label="$t('project.projectName')" min-width="200">
           <template #default="{ row }">
             <el-link @click="goToProject(row.id)" type="primary">
               {{ row.name }}
             </el-link>
           </template>
         </el-table-column>
-        <el-table-column prop="description" :label="$t('project.description')" min-width="300" show-overflow-tooltip />
-        <el-table-column prop="status" :label="$t('project.status')" width="100">
+        <el-table-column prop="description" v-if="shown('description')" v-bind="column('description')" min-width="300" show-overflow-tooltip />
+        <el-table-column prop="status" v-if="shown('status')" v-bind="column('status', 100)">
           <template #default="{ row }">
             <el-tag :type="getStatusType(row.status)">{{ getStatusText(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="owner.username" :label="$t('project.owner')" width="120" />
-        <el-table-column prop="created_at" :label="$t('project.createdAt')" width="180">
+        <el-table-column prop="owner.username" v-if="shown('owner')" v-bind="column('owner', 120)" />
+        <el-table-column prop="created_at" v-if="shown('created_at')" v-bind="column('created_at', 180)">
           <template #default="{ row }">
             {{ formatDate(row.created_at) }}
           </template>
@@ -60,7 +62,8 @@
             <el-button size="small" type="danger" :disabled="!access.can('projects', row, 'manage')" @click="deleteProject(row)">{{ $t('common.delete') }}</el-button>
           </template>
         </el-table-column>
-      </el-table>
+      </template>
+      </DataTable>
       
       <div class="pagination-container">
         <el-pagination
@@ -117,6 +120,13 @@
 </template>
 
 <script setup>
+import DataTable from '@/components/common/DataTable.vue'
+import { computed as tableComputed } from 'vue'
+import {useListState} from '@/composables/useListState'
+import {toRefs} from 'vue'
+import {debounce} from 'lodash-es'
+import {onBeforeUnmount} from 'vue'
+
 import { useAccess } from '@/stores/access'
 const access = useAccess()
 import { ref, reactive, onMounted, computed } from 'vue'
@@ -135,11 +145,9 @@ const isEdit = ref(false)
 const formRef = ref()
 
 const projects = ref([])
-const currentPage = ref(1)
-const pageSize = ref(20)
+const {filters,currentPage,pageSize,syncQuery} = useListState({search:'',status:''},[20])
 const total = ref(0)
-const searchText = ref('')
-const statusFilter = ref('')
+const {search:searchText,status:statusFilter} = toRefs(filters)
 
 const form = reactive({
   id: null,
@@ -159,6 +167,7 @@ const rules = {
 }
 
 const fetchProjects = async () => {
+  syncQuery()
   loading.value = true
   try {
     const params = {
@@ -176,12 +185,14 @@ const fetchProjects = async () => {
   }
 }
 
-const handleSearch = () => {
+const handleSearch = debounce(() => {
   currentPage.value = 1
   fetchProjects()
-}
+}, 300)
+onBeforeUnmount(handleSearch.cancel)
 
 const handleFilter = () => {
+  handleSearch.cancel()
   currentPage.value = 1
   fetchProjects()
 }
@@ -295,6 +306,17 @@ const formatDate = (dateString) => {
 onMounted(() => {
   fetchProjects()
 })
+const grid=ref()
+const columns=tableComputed(()=>({
+  description: t('project.description'),
+  status: t('project.status'),
+  owner: t('project.owner'),
+  created_at: t('project.createdAt')
+}))
+function restoreView(values){
+  Object.assign(filters, values)
+  handleFilter()
+}
 </script>
 
 <style lang="scss" scoped>

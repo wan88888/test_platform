@@ -5,6 +5,10 @@ import request from '../utils/api'
 
 // ========== 项目管理 ==========
 
+export function getAppProjectOptions() {
+  return request.get('/projects/list/', { params: { module: 'app' } })
+}
+
 export function getAppProjects(params) {
   return request({ url: '/app-automation/projects/', method: 'get', params })
 }

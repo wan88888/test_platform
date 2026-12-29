@@ -246,6 +246,7 @@
 </template>
 
 <script setup>
+import { useWorkspace } from '@/stores/workspace'
 import { ref, reactive, computed, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -413,7 +414,7 @@ const handleLogin = async () => {
             verify_code_token: form.verify_code_token
           })
           ElMessage.success(t('auth.loginSuccess'))
-          await router.replace('/home')
+          await router.replace(useWorkspace().prefs.landing)
         } catch (error) {
           ElMessage.error(error.response?.data?.error || t('auth.loginFailed'))
           refreshCaptcha()
@@ -432,7 +433,7 @@ const handleLogin = async () => {
       try {
         await userStore.login(form)
         ElMessage.success(t('auth.loginSuccess'))
-        await router.replace('/home')
+        await router.replace(useWorkspace().prefs.landing)
       } catch (error) {
         ElMessage.error(error.response?.data?.error || t('auth.loginFailed'))
       } finally {

@@ -8,8 +8,17 @@
       </el-button>
     </div>
 
-    <div class="card-container">
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="110px">
+    <el-result v-if="loadFailed" icon="error" title="加载缺陷详情失败">
+      <template #extra>
+        <el-button type="primary" @click="initialize">重试</el-button>
+      </template>
+    </el-result>
+    <div v-else class="card-container">
+      <el-alert v-if="!isEdit && route.query.origin" type="info" :closable="false" title="已带入失败记录，请选择对应的缺陷项目并核对描述。提交前请移除敏感信息。" />
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="110px" scroll-to-error :disabled="submitting || loading" v-loading="loading">
+        <el-alert v-if="savedId" :closable="false" type="warning"
+          :title="'缺陷 #' + savedId + ' 已保存，可重试未上传的附件，或移除后查看缺陷。'" />
+        <template v-else>
         <el-row :gutter="16">
           <el-col :xs="24" :md="16">
             <el-form-item label="缺陷标题" prop="title">
@@ -20,6 +29,7 @@
             <el-form-item label="所属项目" prop="project_id">
               <el-select
                 v-model="form.project_id"
+                :disabled="isEdit"
                 filterable
                 clearable
                 placeholder="请选择项目"
@@ -121,6 +131,7 @@
           />
         </el-form-item>
 
+        </template>
         <el-form-item label="附件">
           <div class="attachment-section">
             <el-upload
@@ -152,7 +163,7 @@
               </el-table-column>
               <el-table-column label="操作" width="120" align="center">
                 <template #default="{ row }">
-                  <el-link v-if="row.existing" :href="row.url" type="primary" target="_blank" :underline="false">查看</el-link>
+                  <el-link v-if="row.existing" @click="downloadEvidence(row)" type="primary" :underline="false">查看</el-link>
                   <el-button v-else link type="danger" @click="removePendingFile(row.uid)">移除</el-button>
                 </template>
               </el-table-column>
@@ -162,7 +173,7 @@
 
         <div class="form-actions">
           <el-button @click="router.back()">取消</el-button>
-          <el-button type="primary" :loading="submitting" @click="submitForm">保存</el-button>
+          <el-button type="primary" :loading="submitting" @click="submitForm">{{ savedId ? (pendingFiles.length ? '重试上传' : '查看缺陷') : '保存' }}</el-button>
         </div>
       </el-form>
     </div>
@@ -170,6 +181,11 @@
 </template>
 
 <script setup>
+import { downloadEvidence } from '@/utils/executionEvidence'
+import { taskDetail, kinds } from '@/stores/center'
+import { useWorkspace } from '@/stores/workspace'
+import { useAccess } from '@/stores/access'
+import { useFormDraft } from '@/composables/useFormDraft'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -187,6 +203,7 @@ const route = useRoute()
 const router = useRouter()
 const formRef = ref()
 const submitting = ref(false)
+const savedId = ref(null)
 const projects = ref([])
 const versions = ref([])
 const users = ref([])
@@ -200,13 +217,15 @@ const allowedAttachmentExtensions = ['.txt', '.log', '.pdf', '.png', '.jpg', '.j
 
 const nullableFields = ['project_id', 'version_id', 'assignee_id', 'due_at']
 
+const access = useAccess()
+const project = useWorkspace().project('projects', route.query.project)
 const form = reactive({
   title: '',
   description: '',
   reproduce_steps: '',
   expected_result: '',
   actual_result: '',
-  project_id: '',
+  project_id: project && access.can('projects', project) ? project : '',
   version_id: '',
   module: '',
   severity: 'major',
@@ -216,6 +235,10 @@ const form = reactive({
   assignee_id: '',
   due_at: ''
 })
+
+const loading = ref(true)
+const loadFailed = ref(false)
+const { startDraft, finishDraft, markSaved } = useFormDraft(form, () => pendingFiles.value.length > 0)
 
 const rules = {
   title: [{ required: true, message: '请输入缺陷标题', trigger: 'blur' }],
@@ -230,23 +253,27 @@ const normalizeList = (data) => data?.results || data || []
 
 const fetchProjects = async () => {
   try {
-    const response = await api.get('/projects/')
+    const response = await api.get('/projects/list/')
     projects.value = normalizeList(response.data)
   } catch (error) {
     projects.value = []
   }
 }
 
+let versionRequest = 0
 const fetchVersions = async (projectId = form.project_id) => {
+  const request = ++versionRequest
+  versions.value = []
   if (!projectId) {
-    versions.value = []
     return
   }
 
   try {
     const response = await api.get(`/versions/projects/${projectId}/versions/`)
+    if (request !== versionRequest) return
     versions.value = normalizeList(response.data)
   } catch (error) {
+    if (request !== versionRequest) return
     versions.value = []
   }
 }
@@ -289,6 +316,7 @@ const loadDefect = async () => {
     await fetchVersions(data.project?.id || '')
   } catch (error) {
     ElMessage.error('加载缺陷详情失败')
+    return false
   }
 }
 
@@ -331,7 +359,7 @@ const attachmentRows = computed(() => [
     name: item.name,
     sizeText: '-',
     existing: true,
-    url: item.file
+    file: item.file
   })),
   ...pendingFiles.value.map((item) => ({
     uid: item.uid,
@@ -374,13 +402,15 @@ const uploadPendingAttachments = async (defectId) => {
     formData.append('file', item.raw)
     formData.append('name', item.name)
     try {
-      await uploadDefectAttachment(defectId, formData)
+      const { data } = await uploadDefectAttachment(defectId, formData)
+      existingAttachments.value.push(data)
     } catch (error) {
-      failed.push(item.name)
+      failed.push(item)
     }
   }
+  pendingFiles.value = failed
   if (failed.length) {
-    ElMessage.warning(`部分附件上传失败：${failed.join('、')}`)
+    ElMessage.warning(`部分附件上传失败：${failed.map(item => item.name).join('、')}`)
   }
 }
 
@@ -396,25 +426,27 @@ const extractErrorMessage = (errorData) => {
 }
 
 const submitForm = async () => {
-  if (!formRef.value) return
-
+  if (!formRef.value || submitting.value || loading.value) return
+  submitting.value = true
   try {
-    await formRef.value.validate()
-    submitting.value = true
-    const payload = buildPayload()
-
-    if (isEdit.value) {
-      await updateDefect(route.params.id, payload)
-      ElMessage.success('缺陷已更新')
-      await uploadPendingAttachments(route.params.id)
-      router.push(`/defects/${route.params.id}`)
-    } else {
-      const response = await createDefect(payload)
-      const defectId = response.data?.id
-      ElMessage.success('缺陷已创建')
-      await uploadPendingAttachments(defectId)
-      router.push(`/defects/${defectId || 'list'}`)
+    if (!savedId.value) {
+      await formRef.value.validate()
+      const payload = buildPayload()
+      if (isEdit.value) {
+        const id = route.params.id
+        await updateDefect(id, payload)
+        savedId.value = id
+      } else {
+        const response = await createDefect(payload)
+        savedId.value = response.data.id
+      }
+      markSaved()
+      ElMessage.success(isEdit.value ? '缺陷已更新' : '缺陷已创建')
     }
+    await uploadPendingAttachments(savedId.value)
+    if (pendingFiles.value.length) return
+    finishDraft()
+    await router.replace({ path: `/defects/${savedId.value}`, query: { ...route.query, origin: undefined } })
   } catch (error) {
     if (error?.response) {
       const message = extractErrorMessage(error.response.data) || '保存缺陷失败'
@@ -425,10 +457,38 @@ const submitForm = async () => {
   }
 }
 
-onMounted(async () => {
+const initialize = async () => {
+  loading.value = true
+  loadFailed.value = false
   await Promise.all([fetchProjects(), fetchUsers()])
-  await loadDefect()
-})
+  loadFailed.value = (await loadDefect()) === false
+  if (!isEdit.value && route.query.origin) {
+    try {
+      const [kind, id] = String(route.query.origin).split(':')
+      if (!kinds.includes(kind) || !/^\d+$/.test(id)) throw new Error()
+      const { data } = await taskDetail(kind, id)
+      if (data.status !== 'failed') throw new Error()
+      const source = { api: 'api_testing', ui: 'ui_automation', suite: 'ui_automation', browser: 'ui_automation', app: 'app_automation' }
+      Object.assign(form, {
+        title: ('[执行失败] ' + data.title).slice(0, 300),
+        project_id: '',
+        source: source[kind] || 'manual',
+        module: kind.toUpperCase(),
+        description: '执行记录 ' + data.key + ' · ' + data.title + '\n/center/tasks?task=' + data.key,
+        actual_result: data.reason || (data.failed ? data.failed + ' 项失败' : '执行失败')
+      })
+    } catch {
+      loadFailed.value = true
+    }
+  }
+  if (!loadFailed.value) {
+    const restored = await startDraft()
+    if (restored || !isEdit.value) await fetchVersions()
+  }
+  loading.value = false
+}
+
+onMounted(initialize)
 </script>
 
 <style lang="scss" scoped>

@@ -102,21 +102,22 @@
     </el-card>
 
     <el-card shadow="never" class="table-card">
-      <el-table
+      <DataTable ref="grid" name="perf-records" :selection-limit="5"
+        @limit="ElMessage.warning(t('performanceTesting.comparison.selectTip'))" module="perf" :columns="columns" :filters="filters" :selection="selection" @apply="restoreView"
         v-loading="loading"
         :data="rows"
-        row-key="id"
         @selection-change="onSelectionChange"
       >
+        <template #default="{shown,column}">
         <el-table-column type="selection" width="46" :selectable="canSelect" reserve-selection />
-        <el-table-column :label="t('performanceTesting.execution.executionNo')" min-width="200">
+        <el-table-column fixed="left" :label="t('performanceTesting.execution.executionNo')" min-width="200">
           <template #default="{ row }">
             <el-link type="primary" :underline="false" @click="goDetail(row)">{{ row.execution_no }}</el-link>
             <div class="sub-line">{{ row.scenario_name }}</div>
           </template>
         </el-table-column>
-        <el-table-column :label="t('performanceTesting.common.project')" prop="project_name" min-width="130" />
-        <el-table-column :label="t('performanceTesting.common.status')" width="130">
+        <el-table-column v-if="shown('project')" v-bind="column('project')" prop="project_name" min-width="130" />
+        <el-table-column v-if="shown('status')" v-bind="column('status', 130)">
           <template #default="{ row }">
             <el-tag :type="statusTagType(row.status)" size="small">
               {{ t('performanceTesting.status.' + row.status) }}
@@ -130,30 +131,30 @@
             />
           </template>
         </el-table-column>
-        <el-table-column label="SLA" width="90">
+        <el-table-column v-if="shown('SLA')" v-bind="column('SLA', 90)">
           <template #default="{ row }">
             <el-tag :type="slaTagType(row.sla_result)" size="small" effect="plain">
               {{ t('performanceTesting.sla.' + row.sla_result) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column :label="t('performanceTesting.metric.tps')" width="90" align="right">
+        <el-table-column v-if="shown('tps')" v-bind="column('tps', 90)" align="right">
           <template #default="{ row }">{{ fmtNum(row.tps) }}</template>
         </el-table-column>
-        <el-table-column :label="t('performanceTesting.metric.p95Rt')" width="100" align="right">
+        <el-table-column v-if="shown('p95Rt')" v-bind="column('p95Rt', 100)" align="right">
           <template #default="{ row }">{{ row.p95_rt != null ? row.p95_rt + ' ms' : '-' }}</template>
         </el-table-column>
-        <el-table-column :label="t('performanceTesting.metric.errorRate')" width="90" align="right">
+        <el-table-column v-if="shown('errorRate')" v-bind="column('errorRate', 90)" align="right">
           <template #default="{ row }">
             <span :class="{ 'err-hl': (row.error_rate || 0) > 0 }">
               {{ row.error_rate != null ? row.error_rate + '%' : '-' }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column :label="t('performanceTesting.metric.duration')" width="90" align="right">
+        <el-table-column v-if="shown('duration')" v-bind="column('duration', 90)" align="right">
           <template #default="{ row }">{{ row.duration ? formatDuration(row.duration) : '-' }}</template>
         </el-table-column>
-        <el-table-column :label="t('performanceTesting.execution.triggerType')" width="110">
+        <el-table-column v-if="shown('triggerType')" v-bind="column('triggerType', 110)">
           <template #default="{ row }">
             <el-tag :type="triggerTagType(row.trigger_type)" size="small" effect="plain">
               {{ t('performanceTesting.trigger.' + row.trigger_type) }}
@@ -161,8 +162,8 @@
             <div v-if="row.scheduled_task_name" class="sub-line">{{ row.scheduled_task_name }}</div>
           </template>
         </el-table-column>
-        <el-table-column :label="t('performanceTesting.execution.executedBy')" prop="executed_by_name" width="100" />
-        <el-table-column :label="t('performanceTesting.execution.startTime')" width="160">
+        <el-table-column v-if="shown('executedBy')" v-bind="column('executedBy', 100)" prop="executed_by_name" />
+        <el-table-column v-if="shown('startTime')" v-bind="column('startTime', 160)">
           <template #default="{ row }">{{ formatTime(row.start_time || row.created_at) }}</template>
         </el-table-column>
         <el-table-column :label="t('performanceTesting.common.actions')" width="190" fixed="right">
@@ -191,10 +192,11 @@
             </el-dropdown>
           </template>
         </el-table-column>
+        </template>
         <template #empty>
           <el-empty :description="t('performanceTesting.common.empty')" />
         </template>
-      </el-table>
+      </DataTable>
 
       <el-pagination
         v-model:current-page="page"
@@ -211,6 +213,10 @@
 </template>
 
 <script setup>
+import DataTable from '@/components/common/DataTable.vue'
+import {computed} from 'vue'
+import { useProjectPicker } from '@/composables/useProjectPicker'
+import { toRef as projectRef } from 'vue'
 import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -220,7 +226,7 @@ import { Search, Refresh, RefreshLeft, DataAnalysis } from '@element-plus/icons-
 import { statusTagType, slaTagType, triggerTagType, formatTime, formatDuration, apiError } from './shared'
 import {
   getPerfExecutions, deletePerfExecution, stopPerfExecution, reapStalePerfExecutions,
-  setBaselineFromExecution, getPerfProjects, getPerfScenarios
+  setBaselineFromExecution, getPerfProjectOptions, getPerfScenarios
 } from '@/api/performance-testing'
 
 const route = useRoute()
@@ -238,6 +244,7 @@ const rows = ref([])
 const projects = ref([])
 const scenarios = ref([])
 const selection = ref([])
+const grid = ref()
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
@@ -246,7 +253,26 @@ const filters = reactive({
   project: null, scenario: null, status: '', sla_result: '', trigger_type: '', search: ''
 })
 
+const columns = computed(()=>({
+  project: t('performanceTesting.common.project'),
+  status: t('performanceTesting.common.status'),
+  SLA: 'SLA',
+  tps: t('performanceTesting.metric.tps'),
+  p95Rt: t('performanceTesting.metric.p95Rt'),
+  errorRate: t('performanceTesting.metric.errorRate'),
+  duration: t('performanceTesting.metric.duration'),
+  triggerType: t('performanceTesting.execution.triggerType'),
+  executedBy: t('performanceTesting.execution.executedBy'),
+  startTime: t('performanceTesting.execution.startTime')
+}))
+function restoreView(values) {
+  Object.assign(filters, values)
+  loadScenarios()
+  reload()
+}
+
 let timer = null
+let disposed = false
 
 function isActive(row) {
   return ACTIVE_STATUSES.includes(row.status)
@@ -260,19 +286,23 @@ function fmtNum(v) {
 
 async function loadProjects() {
   try {
-    const res = await getPerfProjects({ page_size: 200 })
+    const res = await getPerfProjectOptions()
     projects.value = res.data.results || res.data || []
   } catch (e) {
     projects.value = []
   }
 }
 
+let scenarioVersion = 0
 async function loadScenarios() {
+  const request = ++scenarioVersion
+  scenarios.value = []
   try {
     const res = await getPerfScenarios({ page_size: 200, project: filters.project || undefined })
+    if (request !== scenarioVersion) return
     scenarios.value = res.data.results || res.data || []
   } catch (e) {
-    scenarios.value = []
+    if (request === scenarioVersion) scenarios.value = []
   }
 }
 
@@ -282,7 +312,9 @@ function onProjectChange() {
   reload()
 }
 
+let listVersion = 0
 async function fetchList() {
+  const request = ++listVersion
   loading.value = true
   try {
     const params = { page: page.value, page_size: pageSize.value, ordering: '-created_at' }
@@ -293,12 +325,17 @@ async function fetchList() {
     if (filters.trigger_type) params.trigger_type = filters.trigger_type
     if (filters.search) params.search = filters.search
     const res = await getPerfExecutions(params)
+    if (request !== listVersion) return
     rows.value = res.data.results || res.data || []
     total.value = res.data.count ?? rows.value.length
   } catch (e) {
+    if (request !== listVersion) return
+    if (page.value > 1 && e.response?.status === 404) return reload()
+    rows.value = []
+    total.value = 0
     ElMessage.error(apiError(e, t('performanceTesting.common.empty')))
   } finally {
-    loading.value = false
+    if (request === listVersion) loading.value = false
   }
 }
 
@@ -316,12 +353,6 @@ function resetFilters() {
 }
 
 function onSelectionChange(val) {
-  // 最多对比 5 条，超出直接截断并提示，避免图表挤成一团
-  if (val.length > 5) {
-    ElMessage.warning(t('performanceTesting.comparison.selectTip'))
-    selection.value = val.slice(0, 5)
-    return
-  }
   selection.value = val
 }
 
@@ -398,6 +429,7 @@ async function onCommand(command, row) {
     }
     try {
       await deletePerfExecution(row.id)
+      grid.value?.clear()
       ElMessage.success(t('performanceTesting.common.deleteSuccess'))
       fetchList()
     } catch (e) {
@@ -407,19 +439,23 @@ async function onCommand(command, row) {
 }
 
 onMounted(async () => {
-  if (route.query.project) filters.project = Number(route.query.project)
   if (route.query.scenario) filters.scenario = Number(route.query.scenario)
   await Promise.all([loadProjects(), loadScenarios()])
+  if (disposed) return
   fetchList()
   // 列表里可能有运行中的执行，10s 刷一次进度即可，不用上 WebSocket
   timer = setInterval(() => {
-    if (rows.value.some(isActive)) fetchList()
+    if (!document.hidden && !loading.value && rows.value.some(isActive)) fetchList()
   }, 10000)
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  listVersion++
   if (timer) clearInterval(timer)
 })
+
+useProjectPicker('perf', projectRef(filters, 'project'), projects, onProjectChange)
 </script>
 
 <style lang="scss" scoped>

@@ -63,7 +63,7 @@ TestHub 是一个 AI 驱动的全栈测试管理平台，覆盖测试全流程�
 
 ### 后端
 - **框架**: Django 4.2 + Django REST Framework
-- **数据库**: MySQL 8.0+
+- **数据库**: PostgreSQL（UTF-8）
 - **认证**: JWT（rest_framework_simplejwt）+ Token 黑名单
 - **自动化**: Selenium、Playwright、Airtest + OCR、Allure
 - **异步与任务**: Celery、APScheduler、Channels + Daphne（WebSocket）
@@ -114,33 +114,82 @@ testhub_platform/
 ### 环境要求
 
 - **Python**: 推荐 3.12，其他版本可能存在兼容性问题
-- **Node.js**: 18+（前端构建必需，生产环境可不安装）
-- **MySQL**: 8.0+
+- **Node.js**: 20.19+（20.x）或 22.12 及以上，推荐 24.x（前端开发和构建需要）
+- **PostgreSQL**: 本地验证版本为 14
 - **Java**: 17+（可选，Allure 报告生成需要）
-- **Redis**: 6.0+（可选，APP 自动化 WebSocket / Celery 需要）
+- **Redis**: 6.0+（用于 Celery 和 WebSocket）
 - **浏览器驱动**: ChromeDriver / GeckoDriver（UI 自动化，也可通过管理命令自动下载）
 
-### 后端部署
+### macOS / Linux 统一启动
 
-#### macOS / Linux 本地体验（无需 MySQL）
+统一脚本启动 Daphne、Vite、Celery Worker 和定时任务调度器。前后端仅监听本机，打开 [TestHub](http://127.0.0.1:3000) 或 [API 文档](http://127.0.0.1:8000/api/docs/) 即可访问。
 
-安装下述 Python 依赖和前端依赖（`cd frontend && npm ci`）后，在项目根目录运行：
+请先按[标准部署](#标准部署)准备 `venv/` 或 `.venv/`、安装依赖并配置 `.env`，在项目根目录执行 `(cd frontend && npm ci)`。启动 PostgreSQL 和 Redis 后再运行脚本。已有数据库请直接使用原账号，首次部署需要先执行迁移并创建账号。脚本只检查迁移状态，不会自动执行迁移、创建管理员或导入旧版 `.local/testhub.sqlite3`。
+
+**已有 MySQL 数据时，请先看[迁移与回退](#mysql-to-postgresql)，不要直接用空库启动服务。**
 
 ```bash
-bash scripts/start-local.sh
+./testhub.sh doctor               # 检查依赖、端口、数据库和 Redis
+./testhub.sh start                # 后台启动全部服务
+./testhub.sh status               # 查看运行状态和访问地址
+./testhub.sh logs                 # 每项服务最近 50 行
+./testhub.sh logs frontend -f     # 跟踪单项日志，可选 backend、frontend、worker、scheduler
+./testhub.sh restart              # 先检查依赖，再重启服务
+./testhub.sh stop                 # 停止当前项目管理的服务
+./testhub.sh start --foreground   # 前台运行，Ctrl+C 停止
 ```
 
-脚本使用 `venv/`（或 `.venv/`）虚拟环境，生成迁移并初始化独立的 SQLite 数据库，
-创建 `localadmin` 管理员和「本地体验项目」，然后启动 Daphne 和 Vite。
-前端地址为 http://127.0.0.1:3001 ，API 文档为 http://127.0.0.1:8001/api/docs/ 。
-随机初始密码保存在 `.local/admin-password.txt`，重复启动不会重置密码或清空数据。
-前台启动后按 Ctrl+C 停止两个服务。端口被占用时脚本会退出。
+原有的 `start full`、`restart full`、`doctor full` 和 `logs --mode full` 命令仍可使用。重复启动不会创建副本。脚本不会启停 PostgreSQL 或 Redis。前后端通过 HTTP 检查后，Worker 会消费配置的队列，调度器会立即检查到期任务。启动前请确认目标环境。
 
-此配置仅供本机体验：数据和密钥保存在 Git 忽略的 `.local/` 目录，WebSocket 使用单进程内存通道，
-LLM Judge 使用模拟评分。脚本不启动 Celery worker 或定时任务调度器，
-AI 用例生成需另配模型，浏览器和手机自动化需另配驱动、设备及异步执行服务。
-正式部署请使用下面的 MySQL / Redis 配置。
-单独启动前端时，可以通过 `TESTHUB_BACKEND_URL` 环境变量调整代理目标；默认仍为 8000 端口。
+统一脚本使用 Django 的 `REDIS_URL` 配置队列和结果存储，会忽略终端继承的 `CELERY_BROKER_URL`、`CELERY_BROKER_READ_URL`、`CELERY_BROKER_WRITE_URL` 和 `CELERY_RESULT_BACKEND`。
+
+端口被其他程序占用时会退出。`stop` 会核对进程启动时间、会话、工作目录和启动参数。若启动脚本被强制终止，提示上次启动异常中断时，先执行 `./testhub.sh stop` 清理，再重新启动。
+
+状态和日志分别保存在 Git 忽略的 `.local/run/`、`.local/logs/full/`。单独启动 Vite 时，默认端口 3000 被占用会直接报错，避免飞书回调地址失配。可通过 `TESTHUB_BACKEND_URL` 调整代理目标，默认后端端口为 8000。AI 用例生成需另配模型，浏览器和手机自动化需另配驱动和设备。
+
+在项目虚拟环境中运行 `python -m unittest scripts.test_testhub` 可执行启动脚本的离线回归测试，无需启动 PostgreSQL 或 Redis。
+
+### 后端测试
+
+在项目根目录激活虚拟环境，安装完整测试依赖后执行回归。
+
+```bash
+python -m pip install -r requirements-test.txt
+python manage.py makemigrations --settings=backend.test_settings --noinput
+python -m pytest --strict-config
+```
+
+`requirements-test.txt` 包含项目依赖和 Locust。`pytest-django` 默认加载 `backend.test_settings`，使用 SQLite 测试库。若终端已设置 `DJANGO_SETTINGS_MODULE`，可用 `--ds=backend.test_settings` 明确指定测试环境。
+
+需要验证 PostgreSQL 时，使用有建库权限的独立测试角色，通过 libpq 的 `PGHOST`、`PGPORT`、`PGUSER` 和 `.pgpass` 配置连接。在项目根目录运行 `RUN_MAIN=false TESTHUB_TEST_POSTGRES=1 python -m pytest --ds=backend.test_settings --strict-config`。测试会创建随机命名的临时库，结束后删除，不使用完整服务的 `DB_*` 凭据。
+
+SQLite 测试环境仅忽略不支持字段、表注释的两项检查。运行 `python manage.py check --settings=backend.test_settings --database default --fail-level WARNING` 可检查其他数据库警告。
+
+普通回归在没有设备参数时使用测试库创建项目、设备和租约，通过模拟 Android 驱动验证点击、输入、进度写入和设备释放。真实 APP 任务仍由执行器使用独立的 `pytest-app.ini` 启动，在任务所属数据库中校验设备租约，不会自动切换到模拟设备。
+
+Locust 单元测试分别模拟引擎可用和缺失的情况，使用本地子进程验证脚本生成和统计读取，不向外部服务发起压测。可用 `python -m locust --version` 检查实际安装版本。
+
+<a id="mysql-to-postgresql"></a>
+### 从 MySQL 迁移与回退
+
+仅适用于原完整服务使用 MySQL 8.0 / InnoDB 的部署。旧版 SQLite 文件 `.local/testhub.sqlite3`、附件目录和独立审计存储不参与复制。监控模块的外部 MySQL 探测仍使用 PyMySQL。
+
+1. 先在副本演练。正式切换前停止所有写入，包括网页、worker、调度器和其他实例，确认在途任务已结束。保存可恢复的 MySQL 备份、原代码、原环境配置、媒体文件和审计存储。源库需与当前模型、迁移和可选模块一致，旧版本请先在副本上升级。
+2. 在项目外建立仅本人可读的文件（示例为 `$HOME/testhub-source.env`），逐行写入 MySQL 的 `DB_HOST`、`DB_PORT`、`DB_NAME`、`DB_USER`、`DB_PASSWORD`，使用有权读取全部表的只读账号。保留原 `SECRET_KEY` 和业务配置，将项目 `.env` 的 `DB_*` 指向专用 PostgreSQL 角色和全新的空库。检查终端环境变量是否覆盖了配置。
+3. 以下示例假设已创建角色 `testhub`，目标库名为 `testhub_pg`。**导入前不要对新库运行 migrate 或创建账号。**
+
+```bash
+createdb --owner=testhub --encoding=UTF8 --template=template0 testhub_pg
+python manage.py makemigrations
+python -m scripts.import_mysql --source-env "$HOME/testhub-source.env" --target testhub_pg
+./testhub.sh doctor full
+```
+
+脚本只读 MySQL 快照，在 PostgreSQL 事务内建表并复制数据，保留主键、关联表编号、权限和自增位置。Django 迁移历史由目标端重新生成。目标已有表或视图会拒绝导入。表名、列名、行数或外键校验失败会回滚。
+
+4. 开放写入前，核对账号、项目、成员权限、执行历史、附件、审计记录及待执行任务，确认 Redis 队列归属后再启动完整模式。回退时先停止所有服务，恢复原代码、依赖和 MySQL 配置。若新库已有写入，先备份并核对增量，避免直接切回丢失新数据。
+
+### 后端部署
 
 #### 标准部署
 
@@ -163,14 +212,16 @@ pip install -r requirements.txt
 
 3. **配置环境变量**
 ```bash
-# 复制模板并按需修改数据库、Redis、邮箱等配置
-cp .env.example .env
+# 保留已有配置。首次部署复制模板后修改数据库、Redis、密钥等配置。
+test -f .env || cp .env.example .env
 ```
 
 4. **初始化数据库**
 ```bash
-# 创建数据库
-mysql -u root -p -e "CREATE DATABASE testhub CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+# 仅全新部署。用 PostgreSQL 管理账号创建应用角色和独立数据库。
+# 在 .env 中填写相同的 DB_USER、DB_PASSWORD、DB_NAME，默认端口为 5432。
+createuser --pwprompt testhub
+createdb --owner=testhub --encoding=UTF8 --template=template0 testhub
 
 # 执行迁移并创建超级用户
 python manage.py makemigrations
@@ -187,6 +238,8 @@ python manage.py load_component_pack
 ```
 
 6. **启动服务**
+
+使用统一脚本时执行 `./testhub.sh start full` 即可同时启动前后端和后台任务。如需手动分开启动，可选用下列命令。
 ```bash
 # Django 开发服务器（仅 HTTP）
 python manage.py runserver
@@ -212,7 +265,7 @@ npm run build      # 生产构建
 
 ### 访问应用
 
-- **前端**: http://localhost:3000
+- **前端**: http://127.0.0.1:3000
 - **后端 API**: http://localhost:8000
 - **API 文档**: http://localhost:8000/api/docs/
 - **Admin 后台**: http://localhost:8000/admin/
@@ -224,10 +277,8 @@ npm run build      # 生产构建
 未配置应用时会提示「尚未配置」，密码和短信登录仍然保留。
 
 1. 打开 [飞书开发者后台](https://open.feishu.cn/app)，选择 **创建企业自建应用**，名称可填 `TestHub 测试平台`。
-2. 在 **应用能力 → 添加应用能力** 中添加 **网页应用**。本机调试时，桌面端主页填 `http://127.0.0.1:3001`。
-3. 在 **安全设置 → 重定向 URL** 中添加完整地址：
-   `http://127.0.0.1:3001/auth/feishu/callback`。
-   使用 `localhost`、不同端口或正式域名时，必须同步修改此处和下方环境变量，保持访问入口与回调同源。
+2. 在 **应用能力 → 添加应用能力** 中添加 **网页应用**。本机开发时桌面端主页填 `http://127.0.0.1:3000`。
+3. 在 **安全设置 → 重定向 URL** 中添加 `http://127.0.0.1:3000/auth/feishu/callback`。使用 `localhost` 或正式域名时，登录入口、回调配置和飞书后台须匹配。生产环境请显式配置 HTTPS 回调。
 4. 在 **凭证与基础信息** 获取 **App ID / App Secret**。Secret 仅放在服务端环境变量中，不填入前端代码，也不要提交到 Git。
 5. 设置应用可用范围为测试团队，创建版本并申请发布，由企业管理员按企业审批规则审核。
    登录仅获取基本身份，不需要消息、审批、文档、手机号、邮箱或 `offline_access` 权限。
@@ -239,14 +290,13 @@ npm run build      # 生产构建
    FEISHU_LOGIN_ENABLED=True
    FEISHU_APP_ID=cli_替换为应用ID
    FEISHU_APP_SECRET=替换为应用Secret
-   FEISHU_REDIRECT_URI=http://127.0.0.1:3001/auth/feishu/callback
+   FEISHU_REDIRECT_URI=http://127.0.0.1:3000/auth/feishu/callback
    FEISHU_ALLOWED_TENANT_KEYS=替换为本企业tenant_key
    FEISHU_AUTO_CREATE_USER=True
    ```
 
-8. 执行数据库迁移并重启后端。本地体验可先停止原启动脚本，再运行 `bash scripts/start-local.sh`，脚本会自动迁移。
-   标准部署执行 `python manage.py makemigrations users`、`python manage.py migrate`，然后重启 Django / Daphne。
-9. 从 `http://127.0.0.1:3001/login` 打开登录页，点击「使用飞书账号登录」，在飞书官方页面确认账号并同意授权，成功后返回平台首页。
+8. 首次部署按部署步骤执行数据库迁移。只改回调配置时，执行 `./testhub.sh restart` 即可。
+9. 打开[登录页](http://127.0.0.1:3000/login)，点击「使用飞书账号登录」，在飞书官方页面确认账号并同意授权，成功后返回平台首页。
    不要让手机直接访问电脑的 `127.0.0.1` 地址；团队使用时需部署为成员可访问的 HTTPS 域名。
 
 账号按 **App ID + open_id** 关联，额外检查企业白名单；不会根据姓名、手机号或邮箱自动合并已有账号。
@@ -293,8 +343,7 @@ docker-compose up -d   # 一键启动全栈服务
 
 ### Kimi K3：AI 用例生成模型配置
 
-在「配置中心 → AI 模型配置」中添加或编辑配置。本地体验入口：
-[AI 模型配置](http://127.0.0.1:3001/configuration/ai-model)。
+在配置中心的 [AI 模型配置](http://127.0.0.1:3000/configuration/ai-model) 页面添加或编辑配置。
 
 | 字段 | 填写要求 |
 | --- | --- |
@@ -330,6 +379,8 @@ invalid temperature: only 1 is allowed for this model
 - **[数据工厂使用说明](./docs/docs-center/数据工厂使用说明.md)** / **[快速开始](./docs/docs-center/数据工厂快速开始.md)** / **[功能说明](./docs/docs-center/数据工厂功能说明.md)** / **[API 接口文档](./docs/docs-center/数据工厂API接口文档.md)**
 - **[UI 自动化测试执行说明](./docs/docs-center/UI自动化测试执行说明.md)** / **[UI 自动化测试用户使用手册](./docs/docs-center/UI%20自动化测试用户使用手册.md)**
 - **[WebDriver 驱动管理优化说明](./docs/docs-center/WebDriver驱动管理优化说明.md)**
+- **[执行中心、通知与执行前检查](./docs/docs-center/执行中心与通知.md)**
+- **[手工执行与缺陷回归](./docs/docs-center/手工执行与缺陷回归.md)**
 - **[用例评审管理功能说明](./docs/docs-center/用例评审管理功能说明.md)**
 - **[I18N 国际化使用说明](./docs/docs-center/I18N国际化使用说明.md)**
 - **[问题排查指南](./docs/docs-center/问题排查指南.md)**
@@ -404,10 +455,10 @@ invalid temperature: only 1 is allowed for this model
 
 **部署及验证：**
 
-按本仓库现有迁移方式，在后端环境执行 `python manage.py makemigrations users requirement_analysis` 和 `python manage.py migrate`，然后重启后端；本地 `scripts/start-local.sh` 会执行迁移。前端重新构建或使用 Vite 开发服务。
+按本仓库现有迁移方式，在后端环境执行 `python manage.py makemigrations users requirement_analysis` 和 `python manage.py migrate`，然后重启后端。前端重新构建或使用 Vite 开发服务。
 
 ```bash
-DJANGO_SETTINGS_MODULE=backend.local_settings venv/bin/python manage.py test apps.users.test_feishu apps.requirement_analysis.test_feishu_documents --noinput
+venv/bin/python -m pytest --ds=backend.test_settings apps/users/test_feishu.py apps/requirement_analysis/test_feishu_documents.py
 cd frontend
 npm run build
 ```

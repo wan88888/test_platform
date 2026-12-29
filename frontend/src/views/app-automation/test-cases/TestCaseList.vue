@@ -1,5 +1,8 @@
 <template>
   <div class="ui-flow-case-list">
+    <el-tag v-if="focusedCase" closable @close="$router.replace({ path: $route.path })">
+      {{ $t('work.caseItem') }} #{{ focusedCase }}
+    </el-tag>
     <!-- 页面标题 -->
     <div class="page-header">
       <h3>{{ $t('appAutomation.testCase.title') }}</h3>
@@ -23,12 +26,12 @@
           <el-col :span="5">
             <el-form-item :label="$t('appAutomation.testCase.belongProject')">
               <el-select
-                v-model="form.projectId"
+                :model-value="form.projectId"
                 :placeholder="$t('appAutomation.testCase.allProjects')"
                 clearable
                 filterable
                 style="width: 100%"
-                @change="form.deviceId = null; loadTestCases()"
+                @change="switchProject"
               >
                 <el-option
                   v-for="proj in projectList"
@@ -241,6 +244,12 @@
 </template>
 
 <script setup>
+import { useCenter } from '@/stores/center'
+import { useRoute } from 'vue-router'
+const focus = useRoute().query.focus
+const focusedCase = /^\d+$/.test(focus) ? Number(focus) : undefined
+import { useProjectPicker } from '@/composables/useProjectPicker'
+import { toRef as projectRef } from 'vue'
 import { useAccess } from '@/stores/access'
 import { useUserStore } from '@/stores/user'
 const currentUser = useUserStore()
@@ -258,7 +267,7 @@ import {
   getExecutionDetail,
   stopExecution as apiStopExecution,
   getPackageList,
-  getAppProjects,
+  getAppProjectOptions,
   getWsStatus
 } from '@/api/app-automation'
 import { getDevicePool } from '@/api/app-automation'
@@ -306,7 +315,7 @@ let refreshTimer = null
 // 加载项目列表
 const loadProjectList = async () => {
   try {
-    const res = await getAppProjects({ page_size: 100 })
+    const res = await getAppProjectOptions()
     projectList.value = res.data.results || res.data || []
   } catch { /* ignore */ }
 }
@@ -344,6 +353,7 @@ const loadTestCases = async () => {
   loading.value = true
   try {
     const params = {
+      id: focusedCase,
       page: caseCurrentPage.value,
       page_size: casePageSize.value,
       search: searchQuery.value
@@ -470,6 +480,7 @@ const runCase = async (testCase) => {
       }
     }
 
+    if (!await useCenter().confirm('app', testCase.id, params)) return
     const res = await apiExecuteTestCase(testCase.id, params)
     const data = res.data
 
@@ -806,6 +817,8 @@ onBeforeUnmount(() => {
   closeAllWebSockets()
   stopAllPolling()
 })
+
+const switchProject = useProjectPicker('app', projectRef(form.value, 'projectId'), projectList, () => { form.value.deviceId = null; loadTestCases() })
 </script>
 
 <style scoped lang="scss">

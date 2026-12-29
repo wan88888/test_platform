@@ -1,5 +1,8 @@
 <template>
   <div class="report-view">
+    <el-tag v-if="recordId" closable @close="$router.replace({ path: $route.path })">
+      {{ $t('work.record') }} #{{ recordId }}
+    </el-tag>
     <div class="header">
       <h3>{{ $t('apiTesting.report.title') }}</h3>
       <div class="actions">
@@ -47,6 +50,9 @@
 </template>
 
 <script setup>
+import { useRoute } from 'vue-router'
+const focus = useRoute().query.focus
+const recordId = /^\d+$/.test(focus) ? Number(focus) : undefined
 import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -60,7 +66,7 @@ const loading = ref(false)
 const loadReports = async () => {
   loading.value = true
   try {
-    const response = await api.get('/api-testing/test-executions/')
+    const response = await api.get('/api-testing/test-executions/', { params: { id: recordId } })
     reports.value = response.data.results || response.data
   } catch (error) {
     ElMessage.error(t('apiTesting.messages.error.loadReports'))

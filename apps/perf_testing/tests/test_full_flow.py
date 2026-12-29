@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest.mock import patch
 from urllib.parse import urlparse, parse_qs
 
 # 压测执行在 BUILTIN 引擎下于 asyncio 事件循环线程里回调 on_sample 并同步落库。
@@ -282,14 +283,12 @@ class PreflightGuardTest(PerfTestBase):
         self.assertTrue(any('禁止' in e for e in check['errors']))
 
     def test_locust_unavailable(self):
-        from apps.perf_testing.engines import locust_available
-        if locust_available():
-            self.skipTest('locust 已安装，跳过拦截用例')
         scenario = self._scenario(self.project, self.user, engine='LOCUST')
         self._step(scenario, 'ping', f'{self._noop_base()}/api/ping')
-        check = preflight(scenario)
+        with patch('apps.perf_testing.engines.locust_available', return_value=False):
+            check = preflight(scenario)
         self.assertFalse(check['passed'])
-        self.assertTrue(any('Locust' in e for e in check['errors']))
+        self.assertTrue(any('Locust 引擎不可用' in e for e in check['errors']))
 
     def test_csv_missing_file(self):
         scenario = self._scenario(

@@ -32,6 +32,13 @@ class TestCaseApiTests(APITestCase):
         response = anon_client.get(self.list_url)
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
+    def test_create_requires_project(self):
+        response = self.client.post(self.list_url, {
+            'title': '未选择项目', 'expected_result': '必填提示',
+        }, format='json')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('project_id', response.data)
+
     def test_create_testcase(self):
         """创建测试用例"""
         payload = {
@@ -129,3 +136,20 @@ class TestCaseApiTests(APITestCase):
         response = self.client.get(self.list_url)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data['results']), 0)
+
+    def test_mixed_version_list_is_rejected_on_create_and_update(self):
+        from apps.versions.models import Version
+        other = Project.objects.create(name='Other', owner=self.user)
+        ids = []
+        for project in [self.project, other]:
+            version = Version.objects.create(name='same', created_by=self.user)
+            version.projects.add(project)
+            ids.append(version.pk)
+        data = {'title': 'mixed', 'project_id': self.project.pk, 'version_ids': ids, 'expected_result': 'ok'}
+        self.assertEqual(self.client.post(self.list_url, data, format='json').status_code, 400)
+        self.assertFalse(TCModel.objects.exists())
+        self.assertEqual(self.client.post(self.list_url, dict(data, version_ids=ids[:1]), format='json').status_code, 201)
+        case = TCModel.objects.get()
+        response = self.client.patch(tc_detail_url(case.pk), {'version_ids': ids}, format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(list(case.versions.values_list('pk', flat=True)), ids[:1])

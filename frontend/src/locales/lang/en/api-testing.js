@@ -203,6 +203,9 @@ export default {
     actual: 'Actual:',
     importCurlCommand: 'Import cURL Command',
     pasteCurlCommand: 'Paste cURL command here, e.g.: curl -X POST https://api.example.com/users -H \'Content-Type: application/json\' -d \'{"name":"test"}\'',
+    converterUnavailable: 'The converter could not load. Save your input before refreshing the page.',
+    invalidCurl: 'Invalid cURL command',
+    generationFailed: 'Unable to generate code',
     parseAndImport: 'Parse and Import',
     generateCode: 'Generate Code',
     selectLanguage: 'Select Language',
@@ -216,6 +219,10 @@ export default {
     example: 'Example',
     operation: 'Operation',
     insert: 'Insert',
+    paramName: 'Parameter name',
+    paramValue: 'Parameter value',
+    headerName: 'Header name',
+    headerValue: 'Header value',
     // WebSocket
     messageType: 'Select message type',
     inputWebSocketMessage: 'Enter WebSocket message content to send',
@@ -268,7 +275,6 @@ export default {
     passed: 'Passed',
     failed: 'Failed',
     expected: 'Expected:',
-    actual: 'Actual:',
     error: 'Error:',
     notSet: 'Not set',
     notObtained: 'Not obtained',
@@ -700,12 +706,8 @@ export default {
         // English category name mapping (for API returned English category names)
         'random numbers': 'Random Numbers',
         'test data': 'Test Data',
-        'string': 'String',
         'encoding conversion': 'Encoding Conversion',
-        'encryption': 'Encryption',
         'date & time': 'Date & Time',
-        'crontab': 'Crontab',
-        'uncategorized': 'Uncategorized'
       },
       // Variable descriptions
       variables: {

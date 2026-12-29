@@ -5,7 +5,7 @@
     </div>
 
     <div class="card-container" v-if="!loading">
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="100px" scroll-to-error :disabled="submitting">
         <el-form-item :label="$t('testcase.caseTitle')" prop="title">
           <el-input v-model="form.title" :placeholder="$t('testcase.caseTitlePlaceholder')" />
         </el-form-item>
@@ -24,10 +24,11 @@
             <el-form-item :label="$t('testcase.project')" prop="project_id">
               <el-select
                 v-model="form.project_id"
+                disabled
                 :placeholder="$t('testcase.selectProject')"
                 clearable
                 filterable
-                @change="onProjectChange"
+
               >
                 <el-option
                   v-for="project in projects"
@@ -129,6 +130,7 @@
 </template>
 
 <script setup>
+import { useFormDraft } from '@/composables/useFormDraft'
 import { ref, reactive, onMounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -156,7 +158,10 @@ const form = reactive({
   version_ids: []
 })
 
+const { startDraft, finishDraft } = useFormDraft(form)
+
 const rules = {
+  project_id: [{ required: true, message: computed(() => t('testcase.selectProject')), trigger: 'change' }],
   title: [
     { required: true, message: computed(() => t('testcase.titleRequired')), trigger: 'blur' },
     { min: 5, max: 500, message: computed(() => t('testcase.titleLength')), trigger: 'blur' }
@@ -206,11 +211,6 @@ const fetchProjectVersions = async (projectId) => {
   }
 }
 
-const onProjectChange = (projectId) => {
-  form.version_ids = []
-  fetchProjectVersions(projectId)
-}
-
 const onVersionChange = () => {
   // Version change handling logic if needed
 }
@@ -240,6 +240,7 @@ const fetchTestCase = async () => {
       await fetchProjectVersions(form.project_id)
     }
 
+    if (await startDraft()) await fetchProjectVersions(form.project_id)
     loading.value = false
   } catch (error) {
     ElMessage.error(t('testcase.fetchDetailFailed'))
@@ -263,8 +264,11 @@ const handleSubmit = async () => {
         }
 
         await api.put(`/testcases/${route.params.id}/`, submitData)
+        finishDraft()
         ElMessage.success(t('testcase.updateSuccess'))
-        router.push(`/ai-generation/testcases/${route.params.id}`)
+        const detail = { path: `/ai-generation/testcases/${route.params.id}`, query: route.query }
+        if (window.history.state?.back === router.resolve(detail).fullPath) router.back()
+        else router.replace(detail)
       } catch (error) {
         ElMessage.error(t('testcase.updateFailed'))
         console.error('Submit error:', error)

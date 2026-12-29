@@ -94,6 +94,7 @@ class AppTestExecutor:
             # 构建 pytest 参数
             pytest_args = [
                 sys.executable, '-m', 'pytest',
+                '-c', 'pytest-app.ini',
                 'apps/app_automation/tests/test_app_flow.py::TestAppFlow::test_execute_ui_flow',
                 '-s', '-v',
                 '--alluredir', allure_results_dir,

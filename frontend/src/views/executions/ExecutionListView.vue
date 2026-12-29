@@ -21,7 +21,7 @@
     <div class="filter-bar">
       <el-form :inline="true">
         <el-form-item :label="$t('execution.project')">
-          <el-select v-model="filters.project" :placeholder="$t('execution.selectProject')" clearable style="width: 200px">
+          <el-select v-model="filters.project" filterable :placeholder="$t('execution.selectProject')" clearable style="width: 200px">
             <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id"></el-option>
           </el-select>
         </el-form-item>
@@ -38,25 +38,27 @@
       </el-form>
     </div>
 
-    <el-table
+    <DataTable ref="grid" name="plans" :columns="columns" :filters="filters" @apply="restoreView" :selection="selectedPlans"
       :data="testPlans"
       style="width: 100%"
       v-loading="loading"
       @selection-change="handleSelectionChange">
-      <el-table-column type="selection" width="55" :selectable="row => access.can('projects', row.project_ids)" />
+
+          <template #default="{ shown,column }">
+          <el-table-column type="selection" reserve-selection width="55" :selectable="row => access.can('projects', row.project_ids)" />
       <el-table-column
         type="index"
-        :label="$t('execution.serialNumber')"
-        width="80"
+        v-if="shown('index')" v-bind="column('index', 80)"
+
         :index="getSerialNumber" />
-      <el-table-column prop="name" :label="$t('execution.planName')" min-width="200">
+      <el-table-column fixed="left" prop="name" :label="$t('execution.planName')" min-width="200">
         <template #default="scope">
           <el-link type="primary" @click="viewPlan(scope.row.id)">
             {{ scope.row.name }}
           </el-link>
         </template>
       </el-table-column>
-      <el-table-column prop="projects" :label="$t('execution.projects')" width="200">
+      <el-table-column prop="projects" v-if="shown('projects')" v-bind="column('projects', 200)">
         <template #default="scope">
           <span v-if="scope.row.projects && scope.row.projects.length > 0">
             {{ scope.row.projects.join(', ') }}
@@ -64,16 +66,16 @@
           <span v-else>{{ $t('execution.noData') }}</span>
         </template>
       </el-table-column>
-      <el-table-column prop="version" :label="$t('execution.version')" width="120"></el-table-column>
-      <el-table-column prop="creator.username" :label="$t('execution.creator')" width="120"></el-table-column>
-      <el-table-column :label="$t('execution.status')" width="100">
+      <el-table-column prop="version" v-if="shown('version')" v-bind="column('version', 120)"></el-table-column>
+      <el-table-column prop="creator.username" v-if="shown('creator')" v-bind="column('creator', 120)"></el-table-column>
+      <el-table-column v-if="shown('status')" v-bind="column('status', 100)">
         <template #default="scope">
           <el-tag :type="scope.row.is_active ? 'success' : 'info'">
             {{ scope.row.is_active ? $t('execution.active') : $t('execution.closed') }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="created_at" :label="$t('execution.createdAt')" width="180">
+      <el-table-column prop="created_at" v-if="shown('created_at')" v-bind="column('created_at', 180)">
         <template #default="scope">
           {{ formatDate(scope.row.created_at) }}
         </template>
@@ -94,10 +96,11 @@
           </el-button>
         </template>
       </el-table-column>
-    </el-table>
+    </template>
+      </DataTable>
 
     <div class="pagination">
-      <el-pagination
+      <el-pagination v-if="total > 0"
         v-model:current-page="currentPage"
         v-model:page-size="pageSize"
         :page-sizes="[10, 20, 50, 100]"
@@ -128,13 +131,12 @@
             v-model="newPlanForm.projects"
             multiple
             :placeholder="$t('execution.selectProjects')"
-            style="width: 100%"
-            @change="handleProjectChange">
+            style="width: 100%">
             <el-option v-for="item in projects" :key="item.id" :label="item.name" :value="item.id"></el-option>
           </el-select>
         </el-form-item>
         <el-form-item :label="$t('execution.relatedVersion')">
-          <el-select v-model="newPlanForm.version" :placeholder="$t('execution.selectVersion')" style="width: 100%">
+          <el-select v-model="newPlanForm.version" clearable :placeholder="$t('execution.selectVersion')" style="width: 100%">
             <el-option v-for="item in versions" :key="item.id" :label="item.name" :value="item.id"></el-option>
           </el-select>
         </el-form-item>
@@ -199,7 +201,7 @@
           </el-select>
         </el-form-item>
         <el-form-item :label="$t('execution.relatedVersion')">
-          <el-select v-model="editPlanForm.version" :placeholder="$t('execution.selectVersion')" style="width: 100%">
+          <el-select v-model="editPlanForm.version" clearable :placeholder="$t('execution.selectVersion')" style="width: 100%">
             <el-option v-for="item in versions" :key="item.id" :label="item.name" :value="item.id"></el-option>
           </el-select>
         </el-form-item>
@@ -336,6 +338,12 @@
 </template>
 
 <script setup>
+import DataTable from '@/components/common/DataTable.vue'
+import { computed as tableComputed } from 'vue'
+
+import { useProjectPicker } from '@/composables/useProjectPicker'
+import { toRef as projectRef } from 'vue'
+import { useListState } from '@/composables/useListState'
 import { useAccess } from '@/stores/access'
 const access = useAccess()
 import { ref, reactive, onMounted, watch, computed, nextTick } from 'vue'
@@ -354,7 +362,6 @@ const updating = ref(false)
 const testPlans = ref([])
 const projects = ref([])
 const versions = ref([])
-const testcases = ref([])
 const filteredTestcases = ref([])
 const loadingTestcases = ref(false)
 const users = ref([])
@@ -372,15 +379,13 @@ const testcaseSelectorFilters = reactive({
 })
 
 // 分页
-const currentPage = ref(1)
-const pageSize = ref(20)
 const total = ref(0)
 
 // 筛选
-const filters = reactive({
+const { currentPage, pageSize, filters, syncQuery, retryFirstPage } = useListState({
   project: null,
   is_active: null
-})
+}, [10, 20, 50, 100], 20)
 
 // 表单
 const isCreatePlanDialogOpen = ref(false)
@@ -416,24 +421,14 @@ const planRules = {
     { required: true, message: computed(() => t('execution.projectsRequired')), trigger: 'change' }
   ],
   testcases: [
-    {
-      required: true,
-      message: computed(() => t('execution.testcasesRequired')),
-      trigger: 'change',
-      validator: (rule, value, callback) => {
-        if (!newPlanForm.projects || newPlanForm.projects.length === 0) {
-          callback(new Error(t('execution.selectProjectBeforeTestcases')))
-        } else if (!value || value.length === 0) {
-          callback(new Error(t('execution.testcasesRequired')))
-        } else {
-          callback()
-        }
-      }
-    }
+    { type: 'array', required: true, min: 1, message: computed(() => t('execution.testcasesRequired')), trigger: 'change' }
   ]
 }
 
+let listVersion = 0
 const fetchTestPlans = async () => {
+  const request = ++listVersion
+  syncQuery()
   loading.value = true
   try {
     const params = {
@@ -449,76 +444,58 @@ const fetchTestPlans = async () => {
     })
 
     const response = await api.get('/executions/plans/', { params })
+    if (request !== listVersion) return
     testPlans.value = response.data.results || response.data || []
     total.value = response.data.count || testPlans.value.length
   } catch (error) {
+    if (request !== listVersion) return
+    if (retryFirstPage(error)) return fetchTestPlans()
+    testPlans.value = []
+    total.value = 0
     ElMessage.error(t('execution.fetchListFailed'))
   } finally {
-    loading.value = false
+    if (request === listVersion) loading.value = false
   }
 }
 
 const fetchBasicData = async () => {
   try {
-    const [projectsRes, versionsRes, usersRes] = await Promise.all([
-      api.get('/projects/'), // 只显示用户参与的项目
-      api.get('/versions/'),
+    const [projectsRes, usersRes] = await Promise.all([
+      api.get('/projects/list/'), // 只显示用户参与的项目
       api.get('/users/users/') // 修正用户API路径
     ])
     
     projects.value = (projectsRes.data.results || projectsRes.data || []).filter(item => item !== null && item !== undefined)
-    versions.value = (versionsRes.data.results || versionsRes.data || []).filter(item => item !== null && item !== undefined)
     users.value = (usersRes.data.results || usersRes.data || []).filter(item => item !== null && item !== undefined)
   } catch (error) {
     console.error('获取基础数据失败:', error)
   }
 }
 
-// 根据选中的项目加载测试用例
+// Only a response for the latest project selection can populate the dialog.
+let optionsVersion = 0
 const loadTestcasesByProjects = async (projectIds) => {
-  if (!projectIds || projectIds.length === 0) {
-    filteredTestcases.value = []
-    return
-  }
-
-  loadingTestcases.value = true
-
+  const request = ++optionsVersion
+  filteredTestcases.value = []
+  versions.value = []
+  loadingTestcases.value = !!projectIds.length
+  if (!projectIds.length) return
   try {
     const params = new URLSearchParams()
     projectIds.forEach(id => params.append('project_ids', id))
-
-    console.log('API URL:', `/executions/plans/testcases_by_projects/?${params.toString()}`)
-
-    const response = await api.get(`/executions/plans/testcases_by_projects/?${params.toString()}`)
-    console.log('API Response:', response.data)
-
-    filteredTestcases.value = response.data.results || []
-    console.log('Filtered testcases:', filteredTestcases.value)
+    const [cases, releases] = await Promise.all([
+      api.get(`/executions/plans/testcases_by_projects/?${params}`),
+      api.get(`/versions/projects/${projectIds[0]}/versions/`)
+    ])
+    if (request !== optionsVersion) return
+    filteredTestcases.value = cases.data.results || []
+    versions.value = releases.data.filter(version =>
+      projectIds.every(id => version.projects.some(project => project.id === id)))
+    return true
   } catch (error) {
-    console.error('Load testcases error:', error)
-    if (error.response?.status === 400) {
-      ElMessage.warning(error.response.data.detail || t('execution.selectProjectFirst'))
-    } else if (error.response?.status === 401) {
-      ElMessage.error(t('auth.loginFailed'))
-    } else {
-      ElMessage.error(t('execution.fetchTestcasesFailed') + ': ' + (error.response?.data?.detail || error.message))
-    }
-    filteredTestcases.value = []
+    if (request === optionsVersion) ElMessage.error(t('execution.fetchTestcasesFailed'))
   } finally {
-    loadingTestcases.value = false
-  }
-}
-
-// 处理项目选择变化
-const handleProjectChange = (selectedProjects) => {
-  // 清空已选择的测试用例
-  newPlanForm.testcases = []
-  
-  // 加载新项目的测试用例
-  if (selectedProjects && selectedProjects.length > 0) {
-    loadTestcasesByProjects(selectedProjects)
-  } else {
-    filteredTestcases.value = []
+    if (request === optionsVersion) loadingTestcases.value = false
   }
 }
 
@@ -637,7 +614,7 @@ const createPlan = async () => {
 }
 
 const viewPlan = (id) => {
-  router.push(`/ai-generation/executions/${id}`)
+  router.push({ path: `/ai-generation/executions/${id}`, query: router.currentRoute.value.query })
 }
 
 const editPlan = async (plan) => {
@@ -655,17 +632,15 @@ const editPlan = async (plan) => {
       name: planDetail.name,
       description: planDetail.description || '',
       projects: planDetail.project_ids || [],
-      version: planDetail.version ? versions.value.find(v => v.name === planDetail.version)?.id : null,
+      version: planDetail.version_id ?? null,
       testcases: planDetail.testcases?.map(tc => tc.id) || [],
       assignees: planDetail.assignees || [],
       is_active: planDetail.is_active
     })
 
-    if (editPlanForm.projects.length > 0) {
-      await loadTestcasesByProjects(editPlanForm.projects)
-    }
-
+    await nextTick()
     isEditPlanDialogOpen.value = true
+    loadTestcasesByProjects(editPlanForm.projects)
   } catch (error) {
     ElMessage.error(t('execution.fetchDetailFailed'))
   }
@@ -673,10 +648,17 @@ const editPlan = async (plan) => {
 
 const updatePlan = async () => {
   try {
-    await editPlanFormRef.value.validate()
+    if (updating.value) return
     updating.value = true
+    await editPlanFormRef.value.validate()
+    const kept = new Set(editPlanForm.testcases)
+    const removed = currentEditingPlan.value.testcases.filter(tc => !kept.has(tc.id))
+    if (removed.length && !await ElMessageBox.confirm(
+      t('flow.removeFromPlan', { count: removed.length }), t('common.warning'), { type: 'warning' }
+    ).catch(() => false)) return
 
     const updateData = {
+      revision: currentEditingPlan.value.updated_at,
       name: editPlanForm.name,
       description: editPlanForm.description,
       projects: editPlanForm.projects,
@@ -693,7 +675,7 @@ const updatePlan = async () => {
     fetchTestPlans()
   } catch (error) {
     if (error.name !== 'ValidateError') {
-      ElMessage.error(t('execution.updateFailed'))
+      ElMessage.error(error.response?.data?.detail || t('execution.updateFailed'))
     }
   } finally {
     updating.value = false
@@ -723,6 +705,7 @@ const togglePlanStatus = async (plan) => {
     })
 
     await api.patch(`/executions/plans/${plan.id}/`, {
+      revision: plan.updated_at,
       is_active: !plan.is_active
     })
 
@@ -796,6 +779,7 @@ const getSerialNumber = (index) => {
 
 // 批量删除
 const batchDeletePlans = async () => {
+  const plans = [...selectedPlans.value]
   if (selectedPlans.value.length === 0) {
     ElMessage.warning(t('execution.selectFirst'))
     return
@@ -803,7 +787,7 @@ const batchDeletePlans = async () => {
 
   try {
     await ElMessageBox.confirm(
-      t('execution.batchDeleteConfirm', { count: selectedPlans.value.length }),
+      t('execution.batchDeleteConfirm', { count: plans.length }),
       t('common.warning'),
       {
         confirmButtonText: t('common.confirm'),
@@ -816,7 +800,7 @@ const batchDeletePlans = async () => {
     let successCount = 0
     let failCount = 0
 
-    for (const plan of selectedPlans.value) {
+    for (const plan of plans) {
       try {
         await api.delete(`/executions/plans/${plan.id}/`)
         successCount++
@@ -836,6 +820,7 @@ const batchDeletePlans = async () => {
       ElMessage.error(t('execution.batchDeleteFailed'))
     }
 
+    grid.value?.clear()
     selectedPlans.value = []
     fetchTestPlans()
 
@@ -849,38 +834,19 @@ const batchDeletePlans = async () => {
   }
 }
 
-// 监听项目选择变化
-watch(
-  () => newPlanForm.projects,
-  (newProjects) => {
-    // 清空已选择的测试用例
-    newPlanForm.testcases = []
-    
-    // 加载新项目的测试用例
-    if (newProjects && newProjects.length > 0) {
-      loadTestcasesByProjects(newProjects)
-    } else {
-      filteredTestcases.value = []
+for (const [form, opened] of [[newPlanForm, isCreatePlanDialogOpen], [editPlanForm, isEditPlanDialogOpen]]) {
+  watch(() => [...form.projects], async ids => {
+    if (!opened.value) return
+    // Retain existing cases when adding a project; removing a project only removes its own cases.
+    const known = [...(currentEditingPlan.value?.testcases || []), ...filteredTestcases.value]
+    const removed = new Set(known.filter(tc => !ids.includes(tc.project_id)).map(tc => tc.id))
+    form.testcases = form.testcases.filter(id => !removed.has(id))
+    const loaded = await loadTestcasesByProjects(ids)
+    if (loaded && !versions.value.some(v => v.id === form.version)) {
+      form.version = null
     }
-  },
-  { deep: true }
-)
-
-watch(
-  () => editPlanForm.projects,
-  (newProjects, oldProjects) => {
-    if (!isEditPlanDialogOpen.value) return
-    if (JSON.stringify(newProjects || []) === JSON.stringify(oldProjects || [])) return
-
-    editPlanForm.testcases = []
-    if (newProjects && newProjects.length > 0) {
-      loadTestcasesByProjects(newProjects)
-    } else {
-      filteredTestcases.value = []
-    }
-  },
-  { deep: true }
-)
+  })
+}
 
 watch(testcaseSelectorList, () => {
   if (testcaseSelectorVisible.value) {
@@ -892,6 +858,21 @@ onMounted(() => {
   fetchTestPlans()
   fetchBasicData()
 })
+
+useProjectPicker('projects', projectRef(filters, 'project'), projects, applyFilters)
+const grid=ref()
+const columns=tableComputed(()=>({
+  index: t('execution.serialNumber'),
+  projects: t('execution.projects'),
+  version: t('execution.version'),
+  creator: t('execution.creator'),
+  status: t('execution.status'),
+  created_at: t('execution.createdAt')
+}))
+function restoreView(values){
+  Object.assign(filters, values)
+  applyFilters()
+}
 </script>
 
 <style scoped>

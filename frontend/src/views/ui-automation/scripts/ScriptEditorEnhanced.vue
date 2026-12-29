@@ -3,7 +3,7 @@
     <div class="page-header">
       <h1 class="page-title">{{ $t('uiAutomation.scriptEditor.title') }}</h1>
       <div class="header-actions">
-        <el-select v-model="projectId" :placeholder="$t('uiAutomation.common.selectProject')" style="width: 200px; margin-right: 15px" @change="onProjectChange">
+        <el-select :model-value="projectId" :placeholder="$t('uiAutomation.common.selectProject')" style="width: 200px; margin-right: 15px" @change="switchProject">
           <el-option v-for="project in projects" :key="project.id" :label="project.name" :value="project.id" />
         </el-select>
       </div>
@@ -172,6 +172,8 @@
 </template>
 
 <script setup>
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+import { useProjectPicker } from '@/composables/useProjectPicker'
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -180,7 +182,7 @@ import {
 } from '@element-plus/icons-vue'
 
 import {
-  getUiProjects,
+  getUiProjectOptions,
   createTestScript,
   getElementTree,
   getElementGroupTree,
@@ -194,6 +196,8 @@ const { t } = useI18n()
 const projects = ref([])
 const projectId = ref('')
 const scriptContent = ref('')
+const savedScript = ref('')
+const confirmLeave = useUnsavedChanges(() => scriptContent.value !== savedScript.value)
 const scriptLanguage = ref('python')
 const scriptFramework = ref('playwright')
 
@@ -214,7 +218,7 @@ const codeEditor = ref(null)
 // 方法定义
 const loadProjects = async () => {
   try {
-    const response = await getUiProjects({ page_size: 100 })
+    const response = await getUiProjectOptions()
     projects.value = response.data.results || response.data
   } catch (error) {
     ElMessage.error(t('uiAutomation.scriptEditor.messages.loadProjectsFailed'))
@@ -327,6 +331,7 @@ const updateCursorPosition = () => {
 const onProjectChange = async () => {
   selectedElementDetail.value = null
   executionLogs.value = []
+  savedScript.value = ''
   scriptContent.value = ''
 
   await loadElementTree()
@@ -437,6 +442,7 @@ const saveScript = async () => {
     saving.value = true
 
     const scriptName = generateScriptName()
+    const submitted = scriptContent.value
 
     await createTestScript({
       name: scriptName,
@@ -447,6 +453,7 @@ const saveScript = async () => {
       framework: scriptFramework.value
     })
 
+    savedScript.value = submitted
     ElMessage.success(`${t('uiAutomation.scriptEditor.messages.saveSuccess')}: ${scriptName}`)
     addLog('success', `${t('uiAutomation.scriptEditor.messages.saveSuccess')}: ${scriptName}`)
   } catch (error) {
@@ -560,7 +567,7 @@ onMounted(async () => {
   await loadProjects()
 
   if (projects.value.length > 0) {
-    projectId.value = projects.value[0].id
+    projectId.value = projects.value.find(p => p.id === projectId.value)?.id ?? projects.value[0].id
     await onProjectChange()
   }
 
@@ -570,6 +577,8 @@ onMounted(async () => {
     codeEditor.value.addEventListener('keyup', updateCursorPosition)
   }
 })
+
+const switchProject = useProjectPicker('ui', projectId, projects, onProjectChange, true, confirmLeave)
 </script>
 
 <style scoped>

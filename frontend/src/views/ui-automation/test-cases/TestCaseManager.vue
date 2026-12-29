@@ -1,9 +1,12 @@
 <template>
   <div class="test-case-manager">
+    <el-tag v-if="focusedCase" closable @close="$router.replace({ path: $route.path })">
+      {{ $t('work.caseItem') }} #{{ focusedCase }}
+    </el-tag>
     <div class="page-header">
       <h1 class="page-title">{{ t('uiAutomation.testCase.title') }}</h1>
       <div class="header-actions">
-        <el-select v-model="projectId" :placeholder="t('uiAutomation.project.selectProject')" style="width: 200px; margin-right: 15px" @change="onProjectChange">
+        <el-select :model-value="projectId" :placeholder="t('uiAutomation.project.selectProject')" style="width: 200px; margin-right: 15px" @change="switchProject">
           <el-option v-for="project in projects" :key="project.id" :label="project.name" :value="project.id" />
         </el-select>
         <el-button type="primary" @click="showCreateDialog = true">
@@ -501,6 +504,12 @@
 </template>
 
 <script setup>
+import { useCenter } from '@/stores/center'
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+import { useRoute } from 'vue-router'
+const focus = useRoute().query.focus
+const focusedCase = /^\d+$/.test(focus) ? Number(focus) : undefined
+import { useProjectPicker } from '@/composables/useProjectPicker'
 import { useAccess } from '@/stores/access'
 const access = useAccess()
 import { ref, reactive, computed, onMounted, watch } from 'vue'
@@ -515,7 +524,7 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 
 import {
-  getUiProjects,
+  getUiProjectOptions,
   getElements,
   createTestCase,
   updateTestCase,
@@ -590,7 +599,7 @@ const parsedExecutionLogs = computed(() => {
 // 方法定义
 const loadProjects = async () => {
   try {
-    const response = await getUiProjects({ page_size: 100 })
+    const response = await getUiProjectOptions()
     projects.value = response.data.results || response.data
   } catch (error) {
     ElMessage.error('获取项目列表失败')
@@ -605,7 +614,7 @@ const loadTestCases = async () => {
   }
 
   try {
-    const response = await getTestCases({ project: projectId.value })
+    const response = await getTestCases({ project: projectId.value, id: focusedCase })
     testCases.value = response.data.results || response.data
   } catch (error) {
     console.error('获取测试用例失败:', error)
@@ -626,6 +635,10 @@ const loadElements = async () => {
   }
 }
 
+const savedSteps = ref('')
+const stepContent = computed(() => JSON.stringify(currentSteps.value, (key, value) => key === 'expanded' ? undefined : value))
+const confirmLeave = useUnsavedChanges(() => !!selectedTestCase.value && savedSteps.value !== stepContent.value)
+
 const onProjectChange = async () => {
   selectedTestCase.value = null
   currentSteps.value = []
@@ -637,12 +650,13 @@ const onProjectChange = async () => {
   ])
 }
 
-const selectTestCase = (testCase) => {
+const selectTestCase = async (testCase) => {
   // 如果点击的是同一个用例，不做任何处理
   if (selectedTestCase.value && selectedTestCase.value.id === testCase.id) {
     return
   }
 
+  if (!await confirmLeave()) return
   selectedTestCase.value = testCase
   // 确保步骤数据格式正确，添加前端需要的字段
   if (testCase.steps && testCase.steps.length > 0) {
@@ -654,6 +668,7 @@ const selectTestCase = (testCase) => {
   } else {
     currentSteps.value = []
   }
+  savedSteps.value = stepContent.value
   // 只有在切换到不同用例时才清空执行结果
   executionResult.value = null
   showSteps.value = true
@@ -733,7 +748,10 @@ const saveTestCase = async () => {
       steps: currentSteps.value
     }
 
+    const submitted = stepContent.value
     await updateTestCase(selectedTestCase.value.id, updateData)
+    if (selectedTestCase.value?.id !== updateData.id) return
+    savedSteps.value = submitted
     ElMessage.success(t('uiAutomation.testCase.save.success'))
 
     // 更新本地数据
@@ -749,6 +767,9 @@ const saveTestCase = async () => {
 }
 
 const runTestCase = async (testCase) => {
+  if (!await useCenter().confirm('ui', testCase.id, {
+    engine: selectedEngine.value, browser: selectedBrowser.value
+  })) return
   isRunning.value = true
   try {
     const modeText = headlessMode.value ? t('uiAutomation.testCase.runMode.headless') : t('uiAutomation.testCase.runMode.headed')
@@ -1205,10 +1226,13 @@ onMounted(async () => {
   console.log('loadVariableFunctions 完成')
 
   if (projects.value.length > 0) {
-    projectId.value = projects.value[0].id
+    projectId.value = projects.value.find(p => p.id === projectId.value)?.id ?? projects.value[0].id
     await onProjectChange()
+    if (focusedCase && testCases.value[0]?.id === focusedCase) selectTestCase(testCases.value[0])
   }
 })
+
+const switchProject = useProjectPicker('ui', projectId, projects, onProjectChange, true, confirmLeave)
 </script>
 
 <style scoped>

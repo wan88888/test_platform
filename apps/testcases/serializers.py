@@ -68,7 +68,7 @@ class TestCaseListSerializer(serializers.ModelSerializer):
         return [{'id': v.id, 'name': v.name, 'is_baseline': v.is_baseline} for v in obj.versions.all()]
 
 class TestCaseCreateSerializer(serializers.ModelSerializer):
-    project_id = serializers.IntegerField(required=False, allow_null=True, help_text="项目ID，可选")
+    project_id = serializers.IntegerField(min_value=1, help_text="所属项目ID")
     version_ids = serializers.ListField(
         child=serializers.IntegerField(), 
         required=False, 

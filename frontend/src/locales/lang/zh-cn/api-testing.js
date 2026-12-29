@@ -203,6 +203,9 @@ export default {
     actual: '实际:',
     importCurlCommand: '导入CURL命令',
     pasteCurlCommand: '请粘贴CURL命令，例如：curl -X POST https://api.example.com/users -H \'Content-Type: application/json\' -d \'name=test\'',
+    converterUnavailable: '转换组件加载失败，请保留当前输入，刷新页面后重试。',
+    invalidCurl: '解析CURL命令失败',
+    generationFailed: '生成代码失败',
     parseAndImport: '解析并导入',
     generateCode: '生成代码',
     selectLanguage: '选择语言',
@@ -715,7 +718,6 @@ export default {
         '编码转换': '编码转换',
         '加密': '加密',
         '时间日期': '时间日期',
-        'crontab': 'Crontab',
         '未分类': '未分类'
       },
       // 变量描述

@@ -307,7 +307,7 @@ import {
 } from '@element-plus/icons-vue'
 
 import {
-  getUiProjects,
+  getUiProjectOptions,
   getPageObjects,
   createPageObject,
   updatePageObject,
@@ -402,7 +402,7 @@ const filteredElements = computed(() => {
 // 方法定义
 const loadProjects = async () => {
   try {
-    const response = await getUiProjects({ page_size: 100 })
+    const response = await getUiProjectOptions()
     projects.value = response.data.results || response.data
   } catch (error) {
     ElMessage.error(t('uiAutomation.pageObject.messages.loadProjectsFailed'))

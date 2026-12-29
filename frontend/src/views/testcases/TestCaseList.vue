@@ -26,7 +26,7 @@
         <el-button @click="goToImportRecords">
           {{ $t('testcase.importRecords') }}
         </el-button>
-        <el-button type="primary" @click="$router.push('/ai-generation/testcases/create')">
+        <el-button type="primary" @click="$router.push({ path: '/ai-generation/testcases/create', query: $route.query })">
           <el-icon><Plus /></el-icon>
           {{ $t('testcase.newCase') }}
         </el-button>
@@ -49,7 +49,7 @@
             </el-input>
           </el-col>
           <el-col :span="4">
-            <el-select v-model="projectFilter" :placeholder="$t('testcase.relatedProject')" clearable @change="handleFilter">
+            <el-select v-model="projectFilter" filterable :placeholder="$t('testcase.relatedProject')" clearable @change="handleFilter">
               <el-option
                 v-for="project in projects"
                 :key="project.id"
@@ -70,33 +70,42 @@
       </div>
       
       <div class="table-container">
-        <el-table 
-          :data="testcases" 
-          v-loading="loading" 
+        <DataTable ref="grid" name="cases" :columns="columns" :filters="filters" @apply="restoreView" :selection="selectedTestCases"
+          :data="testcases"
+          v-loading="loading"
           style="width: 100%"
           height="100%"
           @selection-change="handleSelectionChange">
-          <el-table-column type="selection" width="55" :selectable="row => access.can('projects', row.project)" />
-          <el-table-column type="index" :label="$t('testcase.serialNumber')" width="80" :index="getSerialNumber" />
-          <el-table-column prop="title" :label="$t('testcase.caseTitle')" min-width="250">
+          <template #bulk>
+            <el-dropdown @command="priority => changePriority(selectedTestCases, priority)">
+              <el-button size="small" :disabled="updating">{{ t('flow.batch') }}</el-button>
+              <template #dropdown><el-dropdown-menu>
+                <el-dropdown-item v-for="key in priorities" :key="key" :command="key">{{getPriorityText(key)}}</el-dropdown-item>
+              </el-dropdown-menu></template>
+            </el-dropdown>
+          </template>
+          <template #default="{ shown,column }">
+          <el-table-column type="selection" reserve-selection width="55" :selectable="row => access.can('projects', row.project)" />
+          <el-table-column type="index" v-if="shown('index')" v-bind="column('index', 80)" :index="getSerialNumber" />
+          <el-table-column fixed="left" prop="title" :label="$t('testcase.caseTitle')" min-width="250">
             <template #default="{ row }">
               <el-link @click="goToTestCase(row.id)" type="primary">
                 {{ row.title }}
               </el-link>
             </template>
           </el-table-column>
-          <el-table-column prop="project.name" :label="$t('testcase.relatedProject')" width="150">
+          <el-table-column prop="project.name" v-if="shown('project')" v-bind="column('project', 150)">
             <template #default="{ row }">
               {{ row.project?.name || '-' }}
             </template>
           </el-table-column>
-          <el-table-column prop="versions" :label="$t('testcase.relatedVersions')" width="200">
+          <el-table-column prop="versions" v-if="shown('versions')" v-bind="column('versions', 200)">
             <template #default="{ row }">
               <div v-if="row.versions && row.versions.length > 0" class="version-tags">
-                <el-tag 
-                  v-for="version in row.versions.slice(0, 2)" 
-                  :key="version.id" 
-                  size="small" 
+                <el-tag
+                  v-for="version in row.versions.slice(0, 2)"
+                  :key="version.id"
+                  size="small"
                   :type="version.is_baseline ? 'warning' : 'info'"
                   class="version-tag"
                 >
@@ -111,33 +120,43 @@
               <span v-else class="no-version">{{ $t('testcase.noVersion') }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="priority" :label="$t('testcase.priority')" width="100">
+          <el-table-column prop="priority" v-if="shown('priority')" v-bind="column('priority', 100)">
             <template #default="{ row }">
-              <el-tag :class="`priority-tag ${row.priority}`">{{ getPriorityText(row.priority) }}</el-tag>
+              <el-dropdown trigger="click" :disabled="updating || !access.can('projects',row.project)" @command="priority=>changePriority([row],priority)">
+                <el-button link size="small" :disabled="updating || !access.can('projects',row.project)">
+                  <el-tag :class="`priority-tag ${row.priority}`">{{ getPriorityText(row.priority) }}</el-tag>
+                  <el-icon><ArrowDown/></el-icon>
+                </el-button>
+                <template #dropdown><el-dropdown-menu>
+                  <el-dropdown-item v-for="key in priorities" :key="key" :command="key">{{getPriorityText(key)}}</el-dropdown-item>
+                </el-dropdown-menu></template>
+              </el-dropdown>
             </template>
           </el-table-column>
-          <el-table-column prop="test_type" :label="$t('testcase.testType')" width="120">
+          <el-table-column prop="test_type" v-if="shown('test_type')" v-bind="column('test_type', 120)">
             <template #default="{ row }">
               {{ getTypeText(row.test_type) }}
             </template>
           </el-table-column>
-          <el-table-column prop="author.username" :label="$t('testcase.author')" width="120" />
-          <el-table-column prop="created_at" :label="$t('testcase.createdAt')" width="180">
+          <el-table-column prop="author.username" v-if="shown('author')" v-bind="column('author', 120)" />
+          <el-table-column prop="created_at" v-if="shown('created_at')" v-bind="column('created_at', 180)">
             <template #default="{ row }">
               {{ formatDate(row.created_at) }}
             </template>
           </el-table-column>
-          <el-table-column :label="$t('project.actions')" width="150" fixed="right">
+          <el-table-column :label="$t('project.actions')" width="195" fixed="right">
             <template #default="{ row }">
+              <RecordPreview kind="case" :id="row.id" :title="row.title" />
               <el-button size="small" :disabled="!access.can('projects', row.project, 'edit')" @click="editTestCase(row)">{{ $t('common.edit') }}</el-button>
               <el-button size="small" type="danger" :disabled="!access.can('projects', row.project, 'edit')" @click="deleteTestCase(row)">{{ $t('common.delete') }}</el-button>
             </template>
           </el-table-column>
-        </el-table>
+        </template>
+      </DataTable>
       </div>
       
       <div class="pagination-container">
-        <el-pagination
+        <el-pagination v-if="total > 0"
           v-model:current-page="currentPage"
           v-model:page-size="pageSize"
           :page-sizes="[15, 25, 35, 50, 100]"
@@ -217,9 +236,17 @@
 </template>
 
 <script setup>
+import DataTable from '@/components/common/DataTable.vue'
+import { computed as tableComputed } from 'vue'
+import RecordPreview from '@/components/common/RecordPreview.vue'
+import {debounce} from 'lodash-es'
+import {onBeforeUnmount} from 'vue'
+
+import { useProjectPicker } from '@/composables/useProjectPicker'
+import { useListState } from '@/composables/useListState'
 import { useAccess } from '@/stores/access'
 const access = useAccess()
-import { ref, onMounted } from 'vue'
+import { ref, toRefs, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -233,12 +260,11 @@ const router = useRouter()
 const loading = ref(false)
 const testcases = ref([])
 const projects = ref([])
-const currentPage = ref(1)
-const pageSize = ref(15)
 const total = ref(0)
-const searchText = ref('')
-const projectFilter = ref('')
-const priorityFilter = ref('')
+const { currentPage, pageSize, filters, syncQuery, retryFirstPage } = useListState(
+  { search: '', project: '', priority: '' }, [15, 25, 35, 50, 100]
+)
+const { search: searchText, project: projectFilter, priority: priorityFilter } = toRefs(filters)
 const selectedTestCases = ref([])
 const isDeleting = ref(false)
 const importDialogVisible = ref(false)
@@ -251,6 +277,7 @@ const importForm = ref({
 let latestListRequest = 0
 
 const fetchTestCases = async () => {
+  syncQuery()
   const request = ++latestListRequest
   loading.value = true
   try {
@@ -266,18 +293,24 @@ const fetchTestCases = async () => {
     testcases.value = response.data.results || []
     total.value = response.data.count || 0
   } catch (error) {
-    if (request === latestListRequest) ElMessage.error(t('testcase.fetchListFailed'))
+    if (request !== latestListRequest) return
+    if (retryFirstPage(error)) return fetchTestCases()
+    testcases.value = []
+    total.value = 0
+    ElMessage.error(t('testcase.fetchListFailed'))
   } finally {
     if (request === latestListRequest) loading.value = false
   }
 }
 
-const handleSearch = () => {
+const handleSearch = debounce(() => {
   currentPage.value = 1
   fetchTestCases()
-}
+}, 300)
+onBeforeUnmount(handleSearch.cancel)
 
 const handleFilter = () => {
+  handleSearch.cancel()
   currentPage.value = 1
   fetchTestCases()
 }
@@ -292,11 +325,11 @@ const handleSizeChange = () => {
 }
 
 const goToTestCase = (id) => {
-  router.push(`/ai-generation/testcases/${id}`)
+  router.push({ path: `/ai-generation/testcases/${id}`, query: router.currentRoute.value.query })
 }
 
 const editTestCase = (testcase) => {
-  router.push(`/ai-generation/testcases/${testcase.id}/edit`)
+  router.push({ path: `/ai-generation/testcases/${testcase.id}/edit`, query: router.currentRoute.value.query })
 }
 
 const deleteTestCase = async (testcase) => {
@@ -308,6 +341,7 @@ const deleteTestCase = async (testcase) => {
     })
     
     await api.delete(`/testcases/${testcase.id}/`)
+    grid.value?.clear()
     ElMessage.success(t('testcase.deleteSuccess'))
     fetchTestCases()
   } catch (error) {
@@ -329,6 +363,7 @@ const getSerialNumber = (index) => {
 
 // 批量删除
 const batchDeleteTestCases = async () => {
+  const rows = [...selectedTestCases.value]
   if (selectedTestCases.value.length === 0) {
     ElMessage.warning(t('testcase.selectFirst'))
     return
@@ -336,7 +371,7 @@ const batchDeleteTestCases = async () => {
 
   try {
     await ElMessageBox.confirm(
-      t('testcase.batchDeleteConfirm', { count: selectedTestCases.value.length }),
+      t('testcase.batchDeleteConfirm', { count: rows.length }),
       t('common.warning'),
       {
         confirmButtonText: t('common.confirm'),
@@ -350,7 +385,7 @@ const batchDeleteTestCases = async () => {
     let failCount = 0
 
     // 逐个删除选中的测试用例
-    for (const testcase of selectedTestCases.value) {
+    for (const testcase of rows) {
       try {
         await api.delete(`/testcases/${testcase.id}/`)
         successCount++
@@ -372,6 +407,7 @@ const batchDeleteTestCases = async () => {
     }
 
     // 清空选择并重新加载列表
+    grid.value?.clear()
     selectedTestCases.value = []
     fetchTestCases()
 
@@ -634,12 +670,12 @@ const submitImport = async () => {
 }
 
 const goToImportRecords = () => {
-  router.push('/ai-generation/testcases/import-records')
+  router.push({ path: '/ai-generation/testcases/import-records', query: router.currentRoute.value.query })
 }
 
 const fetchProjects = async () => {
   try {
-    const response = await api.get('/projects/')
+    const response = await api.get('/projects/list/')
     projects.value = response.data.results || response.data || []
   } catch (error) {
     ElMessage.error(t('testcase.fetchProjectsFailed'))
@@ -650,6 +686,47 @@ onMounted(() => {
   fetchProjects()
   fetchTestCases()
 })
+
+useProjectPicker('projects', projectFilter, projects, handleFilter)
+const priorities = ['critical', 'high', 'medium', 'low']
+const updating = ref(false)
+async function changePriority(rows, priority) {
+  if (updating.value || !rows.length) return
+  const changes = rows.filter(row => row.priority !== priority)
+  if (!changes.length) return
+  if (rows.length > 1 && !await ElMessageBox.confirm(t('flow.confirm',{count:changes.length}), t('flow.batch')).catch(()=>false)) return
+  updating.value = true
+  const failed = []
+  try {
+    for (const row of changes) {
+      try {
+        await api.patch('/testcases/' + row.id + '/', {priority})
+      } catch {
+        failed.push('#'+row.id)
+      }
+    }
+    grid.value?.clear()
+    if (failed.length) ElMessage.warning(t('flow.failed')+' · '+failed.join(', '))
+    else ElMessage.success(t('flow.done', { count: changes.length }))
+    await fetchTestCases()
+  } finally {
+    updating.value=false
+  }
+}
+const grid=ref()
+const columns=tableComputed(()=>({
+  index: t('testcase.serialNumber'),
+  project: t('testcase.relatedProject'),
+  versions: t('testcase.relatedVersions'),
+  priority: t('testcase.priority'),
+  test_type: t('testcase.testType'),
+  author: t('testcase.author'),
+  created_at: t('testcase.createdAt')
+}))
+function restoreView(values){
+  Object.assign(filters, values)
+  handleFilter()
+}
 </script>
 
 <style lang="scss" scoped>
@@ -700,6 +777,7 @@ onMounted(() => {
 }
 
 .table-container {
+  .data-table {height:100%}
   flex: 1;
   overflow: hidden;
   padding: 0 20px;

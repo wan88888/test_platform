@@ -1,4 +1,4 @@
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from apps.governance.access import allowed
 import json
 import re
@@ -41,6 +41,17 @@ def _parse_sse_body(text):
             obj_any = obj
             fallback = obj_any
     return fallback
+
+
+def history_response_data(response):
+    """无响应体时跳过 JSON 解码，即使服务端仍声明了 JSON 类型。"""
+    body = response.text
+    is_json = response.headers.get('content-type', '').lower().startswith('application/json')
+    return {
+        'headers': dict(response.headers),
+        'body': body,
+        'json': response.json() if is_json and body.strip() else None,
+    }
 
 
 def parse_response_body(response):
@@ -317,12 +328,13 @@ def check_environment(environment, user, project_id):
     if environment.project_id is None:
         if environment.created_by_id != user.pk:
             raise PermissionDenied('不能使用他人的个人环境')
-        return
-    if project_id != environment.project_id:
+    elif project_id != environment.project_id:
         raise PermissionDenied('环境与请求项目不匹配')
-    if (redact(environment.variables) != environment.variables and
+    elif (redact(environment.variables) != environment.variables and
             not allowed(user, 'api', 'manage').filter(pk=project_id).exists()):
         raise PermissionDenied('仅项目负责人或管理员可使用含凭证的共享环境')
+    if not isinstance(environment.variables, dict):
+        raise ValidationError('环境变量必须为键值对象')
 
 
 def describe_assertion_failure(assertion_result):
@@ -346,13 +358,16 @@ def describe_assertion_failure(assertion_result):
     return '断言不通过'
 
 
-def execute_test_suite(test_suite, environment, executed_by):
+def execute_test_suite(test_suite, environment, executed_by, *, options=None):
     """执行测试套件并返回结果"""
     check_environment(environment, executed_by, test_suite.project_id)
-    from .models import TestExecution, RequestHistory
+    from .models import TestExecution
     import requests
-    import time
     
+    from .retry import execution_requests
+
+    suite_requests = execution_requests(test_suite, executed_by, options if options is not None else {})
+    execution = None
     try:
         # 创建变量解析器
         resolver = VariableResolver()
@@ -362,15 +377,10 @@ def execute_test_suite(test_suite, environment, executed_by):
             test_suite=test_suite,
             status='RUNNING',
             start_time=timezone.now(),
-            executed_by=executed_by
+            executed_by=executed_by,
+            total_requests=len(suite_requests),
         )
-        
-        # 获取套件中的请求
-        suite_requests = test_suite.testsuiterequest_set.filter(enabled=True, request__collection__project_id=test_suite.project_id).order_by('order')
-        
-        execution.total_requests = suite_requests.count()
-        execution.save()
-        
+
         results = []
         passed_count = 0
         failed_count = 0
@@ -475,12 +485,31 @@ def execute_test_suite(test_suite, environment, executed_by):
                             error_message = f"断言失败: {assertion_result.get('name') or '未命名断言'} - {describe_assertion_failure(assertion_result)}"
                             break
                 
+                # 保存请求历史
+                RequestHistory.objects.create(
+                    request=api_request,
+                    environment=environment,
+                    request_data={
+                        'url': url,
+                        'method': api_request.method,
+                        'headers': headers,
+                        'params': params,
+                        'body': body_data
+                    },
+                    response_data=history_response_data(response),
+                    status_code=response.status_code,
+                    response_time=response_time,
+                    assertions_results=assertions_results,
+                    extract_results=extract_results,
+                    executed_by=executed_by
+                )
                 if passed:
                     passed_count += 1
                 else:
                     failed_count += 1
                 
                 results.append({
+                    'request_id': api_request.pk,
                     'name': api_request.name,
                     'method': api_request.method,
                     'url': url,
@@ -491,40 +520,20 @@ def execute_test_suite(test_suite, environment, executed_by):
                     'assertions_results': assertions_results,
                     'extract_results': extract_results
                 })
-                
-                # 保存请求历史
-                RequestHistory.objects.create(
-                    request=api_request,
-                    environment=environment,
-                    request_data={
-                        'url': url,
-                        'method': api_request.method,
-                        'headers': headers,
-                        '极速版params': params,
-                        'body': body_data
-                    },
-                    response_data={
-                        'headers': dict(response.headers),
-                        'body': response.text,
-                        'json': response.json() if response.headers.get('content-type', '').startswith('application/json') else None
-                    },
-                    status_code=response.status_code,
-                    response_time=response_time,
-                    assertions_results=assertions_results,
-                    extract_results=extract_results,
-                    executed_by=executed_by
-                )
-                
             except Exception as e:
                 failed_count += 1
                 results.append({
+                    'request_id': api_request.pk,
                     'name': api_request.name,
                     'method': api_request.method,
                     'url': api_request.url,
                     'passed': False,
                     'error': str(e)
                 })
-        
+            TestExecution.objects.filter(pk=execution.pk).update(
+                passed_requests=passed_count, failed_requests=failed_count
+            )
+
         # 更新执行结果
         execution.end_time = timezone.now()
         execution.passed_requests = passed_count
@@ -543,6 +552,8 @@ def execute_test_suite(test_suite, environment, executed_by):
         }
         
     except Exception as e:
+        if execution:
+            TestExecution.objects.filter(pk=execution.pk).update(status='FAILED', end_time=timezone.now())
         return {
             'success': False,
             'error': str(e)
@@ -553,7 +564,6 @@ def execute_api_request(api_request, environment, executed_by):
     """执行单个API请求并返回结果"""
     check_environment(environment, executed_by, api_request.collection.project_id if api_request.collection_id else None)
     import requests
-    import time
     
     try:
         # 创建变量解析器
@@ -637,11 +647,7 @@ def execute_api_request(api_request, environment, executed_by):
                 'params': params,
                 'body': body_data
             },
-            response_data={
-                'headers': dict(response.headers),
-                'body': response.text,
-                'json': response.json() if response.headers.get('content-type', '').startswith('application/json') else None
-            },
+            response_data=history_response_data(response),
             status_code=response.status_code,
             response_time=response_time,
             assertions_results=assertions_results,

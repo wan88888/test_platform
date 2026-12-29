@@ -232,13 +232,14 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
 import { ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   getAppElementList,
   createAppElement,
   deleteAppElement as apiDeleteAppElement,
-  getAppProjects
+  getAppProjectOptions
 } from '@/api/app-automation'
 import { Search, Plus, Camera } from '@element-plus/icons-vue'
 import { formatDateTime } from '@/utils/app-automation-helpers'
@@ -470,9 +471,11 @@ const getTypeName = (type) => {
 // formatDateTime 已从 app-automation-helpers 导入
 
 onMounted(() => {
-  getAppProjects({ page_size: 100 }).then(res => { projectList.value = res.data.results || res.data || [] }).catch(() => {})
+  getAppProjectOptions().then(res => { projectList.value = res.data.results || res.data || [] }).catch(() => {})
   loadElements()
 })
+
+useProjectPicker('app', projectFilter, projectList, handleSearch)
 </script>
 
 <style scoped lang="scss">

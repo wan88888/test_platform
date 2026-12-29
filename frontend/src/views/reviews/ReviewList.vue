@@ -148,6 +148,8 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
+import { toRef as projectRef } from 'vue'
 import { ref, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -207,7 +209,7 @@ const fetchReviews = async () => {
 
 const fetchProjects = async () => {
   try {
-    const response = await api.get('/projects/')
+    const response = await api.get('/projects/list/')
     projects.value = response.data.results || response.data || []
   } catch (error) {
     console.error('获取项目列表失败:', error)
@@ -331,6 +333,8 @@ onMounted(() => {
   fetchProjects()
   fetchUsers()
 })
+
+useProjectPicker('projects', projectRef(filters, 'project'), projects, fetchReviews)
 </script>
 
 <style lang="scss" scoped>

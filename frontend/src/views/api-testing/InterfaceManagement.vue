@@ -4,7 +4,7 @@
       <!-- 左侧集合树 -->
       <div class="sidebar">
         <div class="sidebar-header">
-          <el-select v-model="selectedProject" :placeholder="$t('apiTesting.common.selectProject')" @change="onProjectChange" style="width: 100%;">
+          <el-select :model-value="selectedProject" :placeholder="$t('apiTesting.common.selectProject')" @change="switchProject" style="width: 100%;">
             <el-option
               v-for="project in projects"
               :key="project.id"
@@ -158,7 +158,7 @@
               >
                 <template #prepend>
                   <el-select v-model="selectedEnvironment" :placeholder="$t('apiTesting.interface.environment')" class="env-select">
-                    <el-option :label="$t('apiTesting.common.noEnvironment')" :value="null" />
+                    <el-option :label="$t('apiTesting.common.noEnvironment')" value="" />
                     <el-option
                       v-for="env in environments"
                       :key="env.id"
@@ -1011,6 +1011,7 @@
       :modal="true"
       :destroy-on-close="false"
       v-model="showVariableHelper"
+      @open="loadVariableFunctions"
       :title="$t('apiTesting.interface.variableHelper') + ' (点击插入)'"
       :close-on-click-modal="false"
       width="900px"
@@ -1055,13 +1056,14 @@
     >
       <el-input
         v-model="curlCommand"
+        :readonly="importingCurl"
         type="textarea"
         :rows="15"
         :placeholder="$t('apiTesting.interface.pasteCurlCommand')"
       />
       <template #footer>
         <el-button @click="closeCurlImportDialog">{{ $t('apiTesting.common.cancel') }}</el-button>
-        <el-button type="primary" @click="parseAndImportCurl">{{ $t('apiTesting.interface.parseAndImport') }}</el-button>
+        <el-button type="primary" :loading="importingCurl" @click="parseAndImportCurl">{{ $t('apiTesting.interface.parseAndImport') }}</el-button>
       </template>
     </el-dialog>
 
@@ -1105,6 +1107,7 @@
       </el-select>
       <el-input
         v-model="generatedCode"
+        v-loading="generatingCode"
         type="textarea"
         :rows="20"
         readonly
@@ -1112,22 +1115,27 @@
       />
       <template #footer>
         <el-button @click="closeCodeGenerateDialog">{{ $t('apiTesting.common.cancel') }}</el-button>
-        <el-button type="primary" @click="copyGeneratedCode">{{ $t('apiTesting.common.copy') }}</el-button>
+        <el-button type="primary" :disabled="!generatedCode" @click="copyGeneratedCode">{{ $t('apiTesting.common.copy') }}</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+import { useRoute } from 'vue-router'
+const route = useRoute()
+import { useProjectPicker } from '@/composables/useProjectPicker'
+import { getApiProjectOptions } from '@/api/api-testing'
 import { useAccess } from '@/stores/access'
 const access = useAccess()
-import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Folder, Document, MagicStick, Search, Close, CopyDocument, Delete } from '@element-plus/icons-vue'
 import api from '@/utils/api'
 import KeyValueEditor from './components/KeyValueEditor.vue'
 import DataFactorySelector from '@/components/DataFactorySelector.vue'
-import { RequestModelParser } from '@/utils/requestModel'
+import { ConverterLoadError, RequestModelParser } from '@/utils/requestModel'
 import { getVariableFunctions } from '@/api/data-factory'
 import { CodeGenerator } from '@/utils/codeGenerator'
 import { debounce } from 'lodash-es'
@@ -1192,6 +1200,22 @@ const curlCommand = ref('')
 const showCodeGenerateDialog = ref(false)
 const codeLanguage = ref('javascript')
 const generatedCode = ref('')
+const importingCurl = ref(false)
+const generatingCode = ref(false)
+
+// 首次转换需要下载 JS 和 WASM。关闭弹窗、切换请求或离开页面后丢弃旧结果。
+let conversionId = 0
+function cancelConversion() {
+  conversionId++
+  importingCurl.value = false
+  generatingCode.value = false
+}
+watch(selectedRequest, () => {
+  showCurlImportDialog.value = false
+  showCodeGenerateDialog.value = false
+}, { flush: 'sync' })
+watch([showCurlImportDialog, showCodeGenerateDialog], cancelConversion, { flush: 'sync' })
+onBeforeUnmount(cancelConversion)
 
 // WebSocket相关
 const websocketConnectionStatus = ref('disconnected') // disconnected, connecting, connected
@@ -1241,14 +1265,30 @@ const onSearch = async (value) => {
 }
 
 const selectSearchResult = (item) => {
-  selectedRequest.value = item
+  onNodeClick({ type: 'request', id: item.id })
   searchKeyword.value = ''
   filteredCollections.value = []
 }
 
+// Keep the comparison in memory only. Never put request bodies or headers in browser storage.
+const requestState = computed(() => JSON.stringify([selectedRequest.value, currentHeaders.value,
+  bodyType.value, rawType.value, rawBody.value, formData.value, formUrlEncoded.value]))
+const savedRequest = ref('')
+watch(selectedRequest, () => { savedRequest.value = requestState.value }, { flush: 'sync' })
+const confirmLeave = useUnsavedChanges(() => !!selectedRequest.value &&
+  (!selectedRequest.value.id || savedRequest.value !== requestState.value))
+
 const onProjectChange = async (projectId) => {
   if (!projectId) return
-
+  websocketConnection.value?.close()
+  selectedRequest.value = null
+  response.value = null
+  selectedEnvironment.value = null
+  currentHeaders.value = {}
+  searchKeyword.value = ''
+  filteredCollections.value = []
+  collections.value = []
+  flatCollections.value = []
   try {
     await loadCollections(projectId)
     await loadEnvironments(projectId)
@@ -1260,11 +1300,11 @@ const onProjectChange = async (projectId) => {
 
 const loadProjects = async () => {
   try {
-    const response = await api.get('/api-testing/projects/')
+    const response = await getApiProjectOptions()
     // 后端可能返回分页格式 { results: [...] } 或直接返回数组
     projects.value = response.data.results || response.data || []
     if (projects.value.length > 0) {
-      selectedProject.value = projects.value[0].id
+      selectedProject.value = projects.value.find(p => p.id === selectedProject.value)?.id ?? projects.value[0].id
       await loadCollections(selectedProject.value)
       await loadEnvironments(selectedProject.value)
     }
@@ -1282,6 +1322,7 @@ const loadCollections = async (projectId) => {
       }
     })
     // 后端可能返回分页格式 { results: [...] } 或直接返回数组
+    if (projectId !== selectedProject.value) return
     const collectionsData = response.data.results || response.data || []
 
     // 构建树形结构
@@ -1302,6 +1343,7 @@ const loadEnvironments = async (projectId) => {
     // 否则 DjangoFilterBackend 的 project 过滤会把 project 为 null 的全局环境过滤掉。
     const response = await api.get('/api-testing/environments/', {})
     // 后端可能返回分页格式 { results: [...] } 或直接返回数组
+    if (projectId !== selectedProject.value) return
     const allEnvironments = response.data.results || response.data || []
     // 过滤出全局环境 + 当前项目的局部环境
     environments.value = allEnvironments.filter(env =>
@@ -1361,7 +1403,9 @@ const loadRequests = async () => {
   if (!selectedProject.value) return
 
   try {
-    const response = await api.get('/api-testing/requests/')
+    const project = selectedProject.value
+    const response = await api.get('/api-testing/requests/', { params: { project } })
+    if (project !== selectedProject.value) return
     const requests = response.data.results || response.data || []
 
     // 清空所有集合的子节点（请求）
@@ -1415,9 +1459,11 @@ const flattenCollections = (items, parent = null) => {
 
 const onNodeClick = async (data) => {
   if (data.type === 'request') {
+    if (!(await confirmLeave())) return
     try {
       const apiResponse = await api.get(`/api-testing/requests/${data.id}/`)
       const requestData = apiResponse.data
+      if (requestData.project_id && requestData.project_id !== selectedProject.value) return
 
       // 初始化currentHeaders
       currentHeaders.value = requestData.headers || {}
@@ -1508,7 +1554,18 @@ const onNodeCollapse = (node) => {
   expandedKeys.value = expandedKeys.value.filter(key => key !== node.id)
 }
 
-const createEmptyRequest = () => {
+function openNewRequest(request) {
+  currentHeaders.value = {}
+  bodyType.value = 'none'
+  rawBody.value = ''
+  formData.value = []
+  formUrlEncoded.value = []
+  response.value = null
+  selectedRequest.value = request
+}
+
+const createEmptyRequest = async () => {
+  if (selectedRequest.value && !(await confirmLeave())) return
   if (!selectedProject.value) {
     ElMessage.warning('请先选择项目')
     return
@@ -1529,7 +1586,7 @@ const createEmptyRequest = () => {
     request_type: 'HTTP'
   }
 
-  selectedRequest.value = newRequest
+  openNewRequest(newRequest)
 }
 
 const openCreateCollectionDialog = () => {
@@ -1561,7 +1618,8 @@ const toggleJsonPathExtractor = () => {
   showJsonPathExtractor.value = !showJsonPathExtractor.value
 }
 
-const addRequest = () => {
+const addRequest = async () => {
+  if (selectedRequest.value && !(await confirmLeave())) return
   if (!rightClickedNode.value) return
 
   const parentNode = rightClickedNode.value
@@ -1585,7 +1643,7 @@ const addRequest = () => {
     request_type: 'HTTP'
   }
 
-  selectedRequest.value = newRequest
+  openNewRequest(newRequest)
   showContextMenu.value = false
 }
 
@@ -1942,7 +2000,7 @@ const sendRequest = async () => {
       params: convertKeyValueArrayToObject(selectedRequest.value.params || []),
       headers: selectedRequest.value.headers,
       extract_rules: buildExtractRules(),
-      environment_id: selectedEnvironment.value
+      environment_id: selectedEnvironment.value || null
     }
     
     // 对于GET请求，不发送body字段
@@ -2329,43 +2387,36 @@ const parseAndImportCurl = async () => {
     return
   }
 
+  if (!selectedRequest.value || importingCurl.value) return
+  const id = ++conversionId
+  importingCurl.value = true
   try {
-    const requestModel = await RequestModelParser.parseCurl(curlCommand.value)
+    const model = await RequestModelParser.parseCurl(curlCommand.value)
+    if (id !== conversionId) return
 
-    if (!selectedRequest.value) {
-      createEmptyRequest()
-    }
+    selectedRequest.value.method = model.method
+    selectedRequest.value.url = model.baseURL + model.path
+    selectedRequest.value.params = model.query
+    onHeadersUpdate(model.headers)
 
-    // 回填基本字段
-    selectedRequest.value.method = requestModel.method
-    selectedRequest.value.url = requestModel.baseURL + requestModel.path
-    selectedRequest.value.headers = requestModel.headers
-    selectedRequest.value.params = requestModel.query
-
-    // 回填 body 相关字段
-    if (requestModel.body.mode !== 'none') {
-      if (requestModel.body.mode === 'json') {
-        bodyType.value = 'raw'
-        rawType.value = 'json'
-        rawBody.value = requestModel.body.json || ''
-      } else if (requestModel.body.mode === 'raw') {
-        bodyType.value = 'raw'
-        rawType.value = 'text'
-        rawBody.value = requestModel.body.raw || ''
-      } else if (requestModel.body.mode === 'formdata') {
-        bodyType.value = 'form-data'
-        formData.value = requestModel.body.formdata || []
-      } else if (requestModel.body.mode === 'urlencoded') {
-        bodyType.value = 'x-www-form-urlencoded'
-        formUrlEncoded.value = requestModel.body.urlencoded || []
-      }
-    }
-
+    // 同时清理未显示的正文，避免下一次生成代码时复用上个请求的数据。
+    const { mode, json, raw, formdata, urlencoded } = model.body
+    const modes = { json: 'raw', raw: 'raw', formdata: 'form-data', urlencoded: 'x-www-form-urlencoded' }
+    bodyType.value = modes[mode] || 'none'
+    rawType.value = mode === 'json' ? 'json' : 'text'
+    rawBody.value = json || raw || ''
+    formData.value = formdata || []
+    formUrlEncoded.value = urlencoded || []
+    onBodyTypeChange()
+    response.value = null
     showCurlImportDialog.value = false
     ElMessage.success('导入成功')
   } catch (error) {
-    ElMessage.error('解析CURL命令失败')
-    console.error('解析CURL命令失败:', error)
+    if (id !== conversionId) return
+    const key = error instanceof ConverterLoadError ? 'converterUnavailable' : 'invalidCurl'
+    ElMessage.error(t('apiTesting.interface.' + key))
+  } finally {
+    if (id === conversionId) importingCurl.value = false
   }
 }
 
@@ -2385,43 +2436,35 @@ const convertToArrayFormat = (data) => {
   return []
 }
 
-const exportRequest = () => {
-  if (!selectedRequest.value) return
+// 导出和生成代码都从当前编辑器取快照，保留 URL 自带的查询参数。
+function conversionModel() {
+  const request = selectedRequest.value
+  const modes = { raw: rawType.value === 'json' ? 'json' : 'raw', 'form-data': 'formdata',
+    'x-www-form-urlencoded': 'urlencoded', binary: 'binary' }
+  return {
+    method: request.method || 'GET',
+    baseURL: '',
+    path: request.url,
+    query: convertToArrayFormat(request.params),
+    headers: convertToArrayFormat(request.headers),
+    body: {
+      mode: hasBody.value ? modes[bodyType.value] || 'none' : 'none',
+      raw: rawBody.value,
+      json: rawBody.value,
+      formdata: formData.value,
+      urlencoded: formUrlEncoded.value
+    }
+  }
+}
 
+const exportRequest = async () => {
+  if (!selectedRequest.value?.url) return ElMessage.warning('请求URL不能为空')
   try {
-    let baseURL = ''
-    let path = ''
-
-    if (selectedRequest.value.url) {
-      try {
-        const url = new URL(selectedRequest.value.url)
-        baseURL = `${url.protocol}//${url.host}`
-        path = url.pathname
-      } catch (error) {
-        baseURL = selectedRequest.value.url
-        path = ''
-      }
-    }
-
-    const requestModel = {
-      method: selectedRequest.value?.method || 'GET',
-      baseURL: baseURL,
-      path: path,
-      query: convertToArrayFormat(selectedRequest.value?.params),
-      headers: convertToArrayFormat(selectedRequest.value?.headers),
-      body: {
-        mode: 'none',
-        raw: rawBody.value || ''
-      },
-      timeout: 30000
-    }
-
-    const curlCommand = RequestModelParser.toCurl(requestModel)
-    navigator.clipboard.writeText(curlCommand)
+    const command = RequestModelParser.toCurl({ ...conversionModel(), timeout: 30000 })
+    await navigator.clipboard.writeText(command)
     ElMessage.success('已复制到剪贴板')
-  } catch (error) {
+  } catch {
     ElMessage.error('导出失败')
-    console.error('导出失败:', error)
   }
 }
 
@@ -2433,58 +2476,20 @@ const generateCode = async (language) => {
     return
   }
 
+  showCodeGenerateDialog.value = true
+  const id = ++conversionId
+  generatingCode.value = true
+  codeLanguage.value = language
+  generatedCode.value = ''
   try {
-    // 更新语言选择器的值
-    codeLanguage.value = language
-
-    // 构建完整的 requestModel 对象
-    let bodyMode = 'none'
-
-    if (bodyType.value === 'raw') {
-      bodyMode = rawType.value === 'json' ? 'json' : 'raw'
-    } else if (bodyType.value === 'form-data') {
-      bodyMode = 'formdata'
-    } else if (bodyType.value === 'x-www-form-urlencoded') {
-      bodyMode = 'urlencoded'
-    } else if (bodyType.value === 'binary') {
-      bodyMode = 'binary'
-    }
-
-    // 解析 URL 获取 baseURL 和 path
-    let baseURL = ''
-    let path = ''
-    try {
-      const url = new URL(selectedRequest.value.url)
-      baseURL = `${url.protocol}//${url.host}`
-      path = url.pathname
-    } catch (error) {
-      // 如果 URL 解析失败，使用整个 URL 作为 path
-      path = selectedRequest.value.url
-    }
-
-    // 构建完整的 requestModel 对象
-    const requestModel = {
-      method: selectedRequest.value.method || 'GET',
-      baseURL: baseURL,
-      path: path,
-      query: Array.isArray(selectedRequest.value.params) ? selectedRequest.value.params : [],
-      headers: Array.isArray(selectedRequest.value.headers) ? selectedRequest.value.headers : [],
-      body: {
-        mode: bodyMode,
-        raw: rawBody.value,
-        json: rawBody.value,
-        formdata: formData.value,
-        urlencoded: formUrlEncoded.value
-      },
-      timeout: 30000
-    }
-
-    const code = await CodeGenerator.generateCode(requestModel, language)
-    generatedCode.value = code
-    showCodeGenerateDialog.value = true
+    const code = await CodeGenerator.generateCode(conversionModel(), language)
+    if (id === conversionId) generatedCode.value = code
   } catch (error) {
-    ElMessage.error('生成代码失败')
-    console.error('生成代码失败:', error)
+    if (id !== conversionId) return
+    const key = error instanceof ConverterLoadError ? 'converterUnavailable' : 'generationFailed'
+    ElMessage.error(t('apiTesting.interface.' + key))
+  } finally {
+    if (id === conversionId) generatingCode.value = false
   }
 }
 
@@ -2809,12 +2814,10 @@ const insertTextAtCursor = (inputRef, textToInsert) => {
 
 // 加载变量函数
 const loadVariableFunctions = async () => {
+  if (loading.value || variableCategories.value.length) return
   try {
     loading.value = true
-    console.log('开始加载变量函数...')
     const apiResponse = await getVariableFunctions()
-    console.log('变量函数响应:', apiResponse)
-    console.log('变量函数响应.data:', apiResponse.data)
     
     // 更灵活地处理响应数据结构
     let functionsData = null
@@ -2835,7 +2838,6 @@ const loadVariableFunctions = async () => {
     
     if (functionsData) {
       const groupedFunctions = functionsData
-      console.log('处理后的 groupedFunctions:', groupedFunctions)
 
       // 后端已经按分类分组了，直接转换为标签页所需的格式
       if (typeof groupedFunctions === 'object' && !Array.isArray(groupedFunctions)) {
@@ -2904,10 +2906,8 @@ const loadVariableFunctions = async () => {
         variableCategories.value = orderedCategories
       }
 
-      console.log('最终变量分类:', variableCategories.value)
     } else {
-      console.error('响应数据格式错误，无法找到函数数据')
-      console.error('完整响应:', apiResponse)
+      useLocalVariableCategories()
     }
   } catch (error) {
     console.error('加载变量函数失败:', error)
@@ -2921,15 +2921,18 @@ const loadVariableFunctions = async () => {
 
 // 生命周期钩子
 onMounted(async () => {
-  await loadProjects()
-  await loadVariableFunctions()
-
   // 添加全局点击事件监听器，用于隐藏右键菜单
   document.addEventListener('click', handleGlobalClick)
   document.addEventListener('contextmenu', handleGlobalClick)
+
+  await loadProjects()
+  if (/^\d+$/.test(route.query.request) && Number(route.query.project) === selectedProject.value) {
+    await onNodeClick({ type: 'request', id: route.query.request })
+  }
 })
 
 onBeforeUnmount(() => {
+  websocketConnection.value?.close()
   // 移除全局点击事件监听器
   document.removeEventListener('click', handleGlobalClick)
   document.removeEventListener('contextmenu', handleGlobalClick)
@@ -2969,8 +2972,9 @@ const useLocalVariableCategories = () => {
       ]
     }
   ]
-  console.log('使用本地变量分类数据:', variableCategories.value)
 }
+
+const switchProject = useProjectPicker('api', selectedProject, projects, onProjectChange, true, confirmLeave)
 </script>
 
 <style scoped>

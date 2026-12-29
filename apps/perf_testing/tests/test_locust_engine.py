@@ -65,20 +65,19 @@ class TestInitSignature(unittest.TestCase):
 class TestAvailability(unittest.TestCase):
 
     def test_prepare_raises_when_locust_missing(self):
-        if locust_engine.is_available():
-            self.skipTest('locust 已安装，跳过 unavailable 路径')
-        engine = locust_engine.LocustEngine(SNAPSHOT)
-        with self.assertRaises(EngineError):
-            engine.prepare()
+        with tempfile.TemporaryDirectory() as work_dir, mock.patch.object(
+                locust_engine, 'is_available', return_value=False):
+            engine = locust_engine.LocustEngine(SNAPSHOT, work_dir=work_dir)
+            with self.assertRaisesRegex(EngineError, '未安装 locust'):
+                engine.prepare()
 
     def test_prepare_requires_base_url(self):
-        if not locust_engine.is_available():
-            self.skipTest('locust 未安装，prepare 在可用性检查即短路')
-        # base_url 缺失必须被 prepare 拦下
         bad = dict(SNAPSHOT, env_config={})
-        engine = locust_engine.LocustEngine(bad)
-        with self.assertRaises(EngineError):
-            engine.prepare()
+        with tempfile.TemporaryDirectory() as work_dir, mock.patch.object(
+                locust_engine, 'is_available', return_value=True):
+            engine = locust_engine.LocustEngine(bad, work_dir=work_dir)
+            with self.assertRaisesRegex(EngineError, 'base_url'):
+                engine.prepare()
 
 
 class TestCollectFromCsv(unittest.TestCase):
@@ -121,6 +120,18 @@ class TestCollectFromCsv(unittest.TestCase):
         self.assertEqual(len(stats), 2)
         names = {s['step_name'] for s in stats}
         self.assertEqual(names, {'/login', '/items'})
+
+    def test_final_snapshot_supersedes_periodic_totals_and_steps(self):
+        with open(self.engine.final_csv, 'w', newline='', encoding='utf-8') as fh:
+            csv.writer(fh).writerows([
+                ('Type', 'Name', 'Request Count', 'Failure Count'),
+                ('GET', '/last', 327, 6),
+                ('', 'Aggregated', 327, 6),
+            ])
+        result = self.engine.collect()
+        self.assertEqual(result['summary']['total_requests'], 327)
+        self.assertEqual(result['summary']['failed_requests'], 6)
+        self.assertEqual([s['step_name'] for s in result['request_stats']], ['/last'])
 
     def test_contract_keys_present(self):
         result = self.engine.collect()
@@ -215,20 +226,19 @@ class TestFakeLocustLifecycle(unittest.TestCase):
 
     def _fake_popen(self, cmd, *args, **kwargs):
         # 把 `python -m locust ...` 改写成 `python fake_locust.py ...`
-        new_cmd = [cmd[0], self.fake_locust]
-        # 保留 --csv 前缀参数
-        new_cmd += cmd[cmd.index('-m', 1) + 1:] if '-m' in cmd else []
+        self.assertEqual(cmd[:3], [sys.executable, '-m', 'locust'])
+        self.assertIn('--headless', cmd)
+        new_cmd = [cmd[0], self.fake_locust, *cmd[3:]]
         return self._orig_popen(new_cmd, *args, **kwargs)
 
     def test_lifecycle_with_fake_locust(self):
-        if not locust_engine.is_available():
-            self.skipTest('真实 locust 未安装；fake 桩仅用于验证整链，不覆盖本环境')
         engine = locust_engine.LocustEngine(SNAPSHOT, work_dir=self.tmp.name)
-        # prepare 会生成 locustfile.py 并校验 locust 可用性
-        engine.prepare()
+        with mock.patch.object(locust_engine, 'is_available', return_value=True):
+            engine.prepare()
         self.assertTrue(os.path.exists(engine.locustfile))
         with mock.patch.object(subprocess, 'Popen', self._fake_popen):
             engine.run()
+        self.assertEqual(engine.process.returncode, 0)
         result = engine.collect()
         self.assertEqual(result['summary']['total_requests'], 120)
         self.assertEqual(result['summary']['tps'], 12.0)

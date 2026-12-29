@@ -7,6 +7,7 @@
         <el-divider direction="vertical" />
         <el-input
           v-model="form.name"
+          @input="markDirty"
           class="name-input"
           :placeholder="t('performanceTesting.scenario.name')"
           maxlength="200"
@@ -719,7 +720,8 @@
 
 <script setup>
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
-import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
+import { useWorkspace } from '@/stores/workspace'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -734,12 +736,13 @@ import LoadProfileEditor from './components/LoadProfileEditor.vue'
 import ImportFromApiDrawer from './components/ImportFromApiDrawer.vue'
 import { formatDuration, apiError } from './shared'
 import {
-  getEngineStatus, getPerfProjects, getPerfScenario, createPerfScenario,
+  getEngineStatus, getPerfProjectOptions, getPerfScenario, createPerfScenario,
   updatePerfScenario, savePerfScenarioSteps, preflightPerfScenario,
   executePerfScenario, debugPerfScenario, getPerfDataFiles,
   uploadPerfJmxScript, uploadPerfUploadFile, deletePerfDataFile
 } from '@/api/performance-testing'
 
+const workspace = useWorkspace()
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
@@ -850,7 +853,7 @@ async function loadEngineStatus() {
 
 async function loadProjects() {
   try {
-    const res = await getPerfProjects({ page_size: 200 })
+    const res = await getPerfProjectOptions()
     projects.value = res.data.results || res.data || []
   } catch (e) {
     projects.value = []
@@ -958,7 +961,8 @@ async function load() {
   try {
     await Promise.all([loadEngineStatus(), loadProjects()])
     if (isNew.value) {
-      form.project = Number(route.query.project) || projects.value[0]?.id || null
+      const preferred = workspace.project('perf', route.query.project)
+      form.project = projects.value.find(p => p.id === preferred)?.id ?? projects.value[0]?.id ?? null
       form.name = ''
       await Promise.all([loadDataFiles(form.project), loadScriptFiles(form.project), loadUploadFiles(form.project)])
       dirty.value = true
@@ -990,6 +994,7 @@ watch(() => form.project, (pid) => {
 
 watch(() => form.engine, (val) => {
   if (hydrating) return
+  markDirty()
   if (val !== 'JMETER') {
     // 非 JMeter 引擎不支持脚本模式，回落到步骤编排，顺手把 Tab 切回来
     scriptMode.value = 'scenario'
@@ -1295,7 +1300,7 @@ function goBack() {
 }
 
 // 未保存拦截：压测场景配置很重，误退一次要重配十分钟
-onBeforeRouteLeave(async () => {
+async function confirmDiscard() {
   if (!dirty.value) return true
   try {
     await ElMessageBox.confirm(
@@ -1307,6 +1312,17 @@ onBeforeRouteLeave(async () => {
   } catch (e) {
     return false
   }
+}
+
+onBeforeRouteLeave(confirmDiscard)
+onBeforeRouteUpdate((to, from) => {
+  // First save replaces /0 with the assigned ID. Keep the editor and its pending step save alive.
+  if (Number(to.params.id) === scenarioId.value) {
+    to.meta.viewKey = from.meta.viewKey ?? from.path
+    return true
+  }
+  to.meta.viewKey = Symbol('scenario')
+  return confirmDiscard()
 })
 
 function beforeUnloadGuard(event) {

@@ -305,6 +305,7 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Plus } from '@element-plus/icons-vue'
@@ -658,6 +659,8 @@ onBeforeUnmount(() => {
     clearInterval(refreshTimer.value)
   }
 })
+
+useProjectPicker('app', filterProject, projects, null)
 </script>
 
 <style scoped lang="scss">

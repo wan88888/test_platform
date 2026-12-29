@@ -9,7 +9,7 @@
     </div>
 
     <div class="filter-bar">
-      <el-select v-model="projectId" :placeholder="t('performanceTesting.common.allProjects')" clearable style="width: 180px" @change="load">
+      <el-select :model-value="projectId" :placeholder="t('performanceTesting.common.allProjects')" clearable style="width: 180px" @change="switchProject">
         <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
       </el-select>
       <el-input v-model="keyword" :placeholder="t('performanceTesting.scenario.name')" clearable style="width: 220px" @clear="load" @keyup.enter="load" />
@@ -127,6 +127,7 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
 import { useAccess } from '@/stores/access'
 const access = useAccess()
 import { ref, onMounted } from 'vue'
@@ -135,7 +136,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search, ArrowDown, Loading } from '@element-plus/icons-vue'
 import {
-  getPerfProjects, getPerfScenarios, duplicatePerfScenario, deletePerfScenario,
+  getPerfProjectOptions, getPerfScenarios, duplicatePerfScenario, deletePerfScenario,
   executePerfScenario, debugPerfScenario, setBaselineFromExecution
 } from '@/api/performance-testing'
 import { statusTagType, slaTagType } from './shared'
@@ -174,7 +175,7 @@ function fmt(v) {
 
 async function loadProjects() {
   try {
-    const res = await getPerfProjects({ page_size: 200 })
+    const res = await getPerfProjectOptions()
     projects.value = res.data.results || res.data || []
   } catch (e) { /* ignore */ }
 }
@@ -327,6 +328,8 @@ function remove(row) {
 }
 
 onMounted(() => { loadProjects(); load() })
+
+const switchProject = useProjectPicker('perf', projectId, projects, load)
 </script>
 
 <style lang="scss" scoped>

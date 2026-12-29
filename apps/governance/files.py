@@ -10,6 +10,7 @@ from rest_framework.decorators import api_view
 from .access import scoped, mark, namespace, project_ids
 
 FILES = {
+    'execution_evidence': ('executions.TestRunCaseHistory', 'attachments__file'),
     'defect_attachments': ('defects.Defect', 'attachments__file'),
     'testcase_attachments': ('testcases.TestCase', 'attachments__file'),
     'testcase_imports': ('testcases.TestCaseImportRecord', 'import_file'),
@@ -36,7 +37,14 @@ def download(request, path):
         rows = model.objects.filter(**{field: 'media/' + path if folder == 'ai_recording' else path})
     else:
         raise Http404
+    if folder == 'execution_evidence':
+        plans = scoped(apps.get_model('executions.TestPlan').objects.all(), request.user)
+        rows = rows.filter(run_case__test_run__test_plan__in=plans)
     rows = scoped(rows, request.user)
+    # Linked defects retain access to their evidence if the original plan is deleted.
+    if folder == 'execution_evidence' and not rows.exists():
+        model = apps.get_model('defects.Defect')
+        rows = scoped(model.objects.filter(attachments__file=path), request.user)
     root = Path(settings.MEDIA_ROOT).resolve()
     file = (root / path).resolve()
     if not rows.exists() or not file.is_relative_to(root) or not file.is_file():

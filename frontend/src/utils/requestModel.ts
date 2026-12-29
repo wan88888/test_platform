@@ -1,5 +1,3 @@
-import * as curlconverter from 'curlconverter'
-
 export interface RequestModel {
   method: string
   baseURL: string
@@ -49,8 +47,19 @@ export interface Auth {
   addTo?: 'header' | 'query'
 }
 
+export class ConverterLoadError extends Error {}
+
+export async function loadConverter() {
+  try {
+    return await import('curlconverter')
+  } catch {
+    throw new ConverterLoadError('Unable to load the cURL converter')
+  }
+}
+
 export class RequestModelParser {
   static async parseCurl(curlCommand: string): Promise<RequestModel> {
+    const curlconverter = await loadConverter()
     try {
       const harData = curlconverter.toHarString(curlCommand)
       const har = JSON.parse(harData)
@@ -150,14 +159,12 @@ export class RequestModelParser {
         auth: RequestModelParser.parseAuth(headers),
         timeout: 30000
       }
-    } catch (error: any) {
-      console.error('Failed to parse cURL command:', error)
-      console.error('cURL command:', curlCommand)
-      const errorMessage = error?.message || error?.toString() || 'Unknown error'
-      throw new Error(`cURL命令解析失败: ${errorMessage}，请检查命令格式`)
+    } catch {
+      // 解析器错误可能包含原始命令、认证头和 Cookie。
+      throw new Error('Invalid cURL command')
     }
   }
-  
+
   static parseAuth(headers: Header[]): Auth | undefined {
     const authHeader = headers.find(h => h.key.toLowerCase() === 'authorization')
     if (authHeader) {
@@ -189,43 +196,40 @@ export class RequestModelParser {
   }
   
   static toCurl(model: RequestModel): string {
-    let curl = `curl -X ${model.method}`
-    
-    let url: URL
-    if (model.baseURL && model.path) {
-      url = new URL(model.baseURL + model.path)
-    } else if (model.baseURL) {
-      url = new URL(model.baseURL)
-    } else if (model.path) {
-      url = new URL(model.path)
-    } else {
-      throw new Error('Invalid URL: both baseURL and path are empty')
+    const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'"
+    const method = model.method.toUpperCase()
+    if (!/^[A-Z]+$/.test(method)) throw new Error('Invalid HTTP method')
+    const parts = ['curl', '-X', method]
+    // 保留环境变量占位符，避免 URL 构造器拒绝 {{baseUrl}} 形式的地址。
+    const url = (model.baseURL + model.path).split('#', 1)[0]
+    if (!url) throw new Error('Missing request URL')
+    const query = new URLSearchParams()
+    for (const param of model.query) {
+      if (param.enabled && param.key) query.append(param.key, param.value)
     }
-    
-    model.query.forEach(param => {
-      if (param.enabled && param.key) {
-        url.searchParams.append(param.key, param.value)
+    const joiner = url.includes('?') ? '&' : '?'
+    parts.push(quote(query.size ? url + joiner + query.toString() : url))
+    for (const header of model.headers) {
+      if (header.enabled && header.key) parts.push('-H', quote(`${header.key}: ${header.value}`))
+    }
+    const body = model.body
+    if (body.mode === 'raw' || body.mode === 'json') {
+      const data = body.mode === 'json' ? body.json : body.raw
+      if (data) parts.push('--data-raw', quote(data))
+    } else if (body.mode === 'urlencoded') {
+      const data = this.toURLSearchParams(model).toString()
+      if (data) parts.push('--data-raw', quote(data))
+    } else if (body.mode === 'formdata') {
+      for (const field of body.formdata || []) {
+        if (!field.enabled || !field.key) continue
+        const file = field.type === 'file'
+        parts.push(file ? '-F' : '--form-string', quote(`${field.key}=${file ? '@' : ''}${field.value}`))
       }
-    })
-    curl += ` '${url.toString()}'`
-    
-    model.headers.forEach(header => {
-      if (header.enabled && header.key) {
-        curl += ` -H '${header.key}: ${header.value}'`
-      }
-    })
-    
-    if (model.body.mode !== 'none' && model.body.raw) {
-      curl += ` -d '${model.body.raw}'`
     }
-    
-    if (model.timeout) {
-      curl += ` --max-time ${model.timeout / 1000}`
-    }
-    
-    return curl
+    if (model.timeout) parts.push('--max-time', String(model.timeout / 1000))
+    return parts.join(' ')
   }
-  
+
   static toFormData(model: RequestModel): FormData {
     const formData = new FormData()
     

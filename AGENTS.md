@@ -157,10 +157,10 @@ The backend uses Django Channels for WebSocket support. `backend/asgi.py` wraps 
 
 ## Database
 
-MySQL 8.0+ with `utf8mb4` charset. Configuration via environment variables:
+TestHub uses PostgreSQL (UTF-8, default port 5432). Tests default to an isolated SQLite database. PostgreSQL configuration via environment variables:
 - `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`
 
-Redis is optional but required for APP automation WebSocket / Channels:
+Redis is required for Celery and the Channels WebSocket layer:
 - `REDIS_URL` (e.g. `redis://127.0.0.1:6379/0`)
 
 ## AI Integration

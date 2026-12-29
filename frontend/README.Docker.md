@@ -242,10 +242,10 @@ frontend/
 
 ```dockerfile
 # 阶段1: 构建
-FROM node:18-alpine AS builder
+FROM node:24-alpine AS builder
 WORKDIR /app
 COPY package*.json ./
-RUN npm install
+RUN npm ci
 COPY . .
 RUN npm run build
 
@@ -260,7 +260,7 @@ COPY --from=builder /app/dist /usr/share/nginx/html
 
 ```dockerfile
 COPY package*.json ./
-RUN npm install
+RUN npm ci
 COPY . .
 ```
 
@@ -309,7 +309,7 @@ location / {
 docker compose build --no-cache
 
 # 检查 Node.js 版本
-docker run --rm node:18-alpine node --version
+docker run --rm node:24-alpine node --version
 
 # 清理缓存重新构建
 docker compose build --no-cache --pull

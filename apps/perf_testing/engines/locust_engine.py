@@ -20,10 +20,28 @@ from .base import BaseEngine, EngineError
 from .workspace import make_run_dir
 
 LOCUSTFILE_TEMPLATE = '''"""由 TestHub 性能测试模块自动生成，请勿手工修改。"""
+import csv
 import json
+import os
 import random
 
-from locust import HttpUser, TaskSet, between, constant, task
+from locust import HttpUser, TaskSet, between, constant, events, task
+
+
+@events.init.add_listener
+def register_final_stats(environment, **kwargs):
+    # Locust 定时写 CSV，短任务结束时可能尚未写入最后一批请求。
+    prefix = getattr(environment.parsed_options, "csv_prefix", None)
+    if not prefix:
+        return
+
+    @environment.events.quit.add_listener
+    def save_final_stats(**kwargs):
+        from locust.stats import PERCENTILES_TO_REPORT, StatsCSV
+        path = prefix + "_final.csv"
+        with open(path + ".tmp", "w", newline="", encoding="utf-8") as output:
+            StatsCSV(environment, PERCENTILES_TO_REPORT).requests_csv(csv.writer(output))
+        os.replace(path + ".tmp", path)
 
 SCENARIO = json.loads(r\'\'\'{scenario_json}\'\'\')
 STEPS = [s for s in SCENARIO["steps"] if s.get("enabled", True)]
@@ -190,6 +208,7 @@ class LocustEngine(BaseEngine):
         self.base_url = (snapshot.get('env_config') or {}).get('base_url') or ''
         self.locustfile = os.path.join(self.work_dir, 'locustfile.py')
         self.csv_prefix = os.path.join(self.work_dir, 'locust')
+        self.final_csv = self.csv_prefix + '_final.csv'
         self.process = None
         self._start_ts = None
         self._stop_reason = ''
@@ -232,6 +251,9 @@ class LocustEngine(BaseEngine):
         self.log(f'已生成 locustfile：{self.locustfile}')
 
     def run(self):
+        # 复用工作目录时，失败或中断的任务不能读到上次的最终统计。
+        if os.path.exists(self.final_csv):
+            os.remove(self.final_csv)
         load = self.load_config
         users = max(int(load.get('concurrency') or 10), 1)
         spawn_rate = users / max(float(load.get('ramp_up') or 1), 1)
@@ -282,7 +304,8 @@ class LocustEngine(BaseEngine):
             self._try_emit_sample()
             if self.process.poll() is None:
                 try:
-                    self.process.send_signal(signal.SIGTERM)
+                    if self._stopping:
+                        self.process.send_signal(signal.SIGTERM)
                     self.process.wait(timeout=10)
                 except (subprocess.TimeoutExpired, OSError):
                     try:
@@ -292,6 +315,7 @@ class LocustEngine(BaseEngine):
                         pass
             else:
                 self.process.wait()
+            self.process.stdout.close()
             self._duration = time.time() - self._start_ts if self._start_ts else 0.0
 
     def _try_emit_sample(self):
@@ -362,7 +386,7 @@ class LocustEngine(BaseEngine):
 
     def collect(self):
         duration = getattr(self, '_duration', None) or (time.time() - self._start_ts if self._start_ts else 0)
-        stats_file = f'{self.csv_prefix}_stats.csv'
+        stats_file = self.final_csv if os.path.isfile(self.final_csv) else f'{self.csv_prefix}_stats.csv'
         history_file = f'{self.csv_prefix}_stats_history.csv'
         summary = {}
         request_stats = []

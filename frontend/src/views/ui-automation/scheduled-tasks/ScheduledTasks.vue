@@ -315,7 +315,7 @@ import {
   runScheduledTask,
   pauseScheduledTask,
   resumeScheduledTask,
-  getUiProjects,
+  getUiProjectOptions,
   getTestSuites,
   getTestCases,
   getUiUsers
@@ -429,7 +429,7 @@ const loadTasks = async () => {
 // 加载项目列表
 const loadProjects = async () => {
   try {
-    const response = await getUiProjects()
+    const response = await getUiProjectOptions()
     projects.value = response.data.results
   } catch (error) {
     console.error('Load projects failed:', error)

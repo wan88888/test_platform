@@ -1,77 +1,45 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useUserStore } from '@/stores/user'
+import api from '@/utils/api'
+import { loadBusinessMessages } from '@/locales'
 import { trackPageView } from '@/utils/tracker'
 
-// 静态导入常用组件来避免动态导入问题
-import Login from '@/views/auth/Login.vue'
-import Register from '@/views/auth/Register.vue'
-import Layout from '@/layout/index.vue'
-import ProjectList from '@/views/projects/ProjectList.vue'
-import Home from '@/views/Home.vue'
-import DataFactory from '@/views/data-factory/DataFactory.vue'
-import ApiDashboard from '@/views/api-testing/Dashboard.vue'
-import ApiProjectManagement from '@/views/api-testing/ProjectManagement.vue'
-import ApiInterfaceManagement from '@/views/api-testing/InterfaceManagement.vue'
-import ApiAutomationTesting from '@/views/api-testing/AutomationTesting.vue'
-import ApiRequestHistory from '@/views/api-testing/RequestHistory.vue'
-import ApiEnvironmentManagement from '@/views/api-testing/EnvironmentManagement.vue'
-import ApiReportView from '@/views/api-testing/ReportView.vue'
-import ApiScheduledTasks from '@/views/api-testing/ScheduledTasks.vue'
-import ApiAIServiceConfig from '@/views/api-testing/AIServiceConfig.vue'
-import NotificationLogs from '@/views/notification/NotificationLogs.vue'
-import UiDashboard from '@/views/ui-automation/dashboard/Dashboard.vue'
-import UiProjectList from '@/views/ui-automation/projects/ProjectList.vue'
-import UiElementManagerEnhanced from '@/views/ui-automation/elements/ElementManagerEnhanced.vue'
-import UiTestCaseManager from '@/views/ui-automation/test-cases/TestCaseManager.vue'
-import UiScriptEditorEnhanced from '@/views/ui-automation/scripts/ScriptEditorEnhanced.vue'
-import UiScriptList from '@/views/ui-automation/scripts/ScriptList.vue'
-import UiSuiteList from '@/views/ui-automation/suites/SuiteList.vue'
-import UiExecutionList from '@/views/ui-automation/executions/ExecutionList.vue'
-import UiReportList from '@/views/ui-automation/reports/ReportList.vue'
-import UiScheduledTasks from '@/views/ui-automation/scheduled-tasks/ScheduledTasks.vue'
-import UiNotificationLogs from '@/views/ui-automation/notification/NotificationLogs.vue'
-import UiAITesting from '@/views/ui-automation/ai/AITesting.vue'
-import UiAICaseList from '@/views/ui-automation/ai/AICaseList.vue'
-import UiAIExecutionRecords from '@/views/ui-automation/ai/AIExecutionRecords.vue'
-import MonitorDashboard from '@/views/monitor/Dashboard.vue'
-import MonitorCheckLogs from '@/views/monitor/CheckLogs.vue'
-import MonitorAlerts from '@/views/monitor/Alerts.vue'
-import MonitorTargets from '@/views/monitor/MonitorTargets.vue'
-import NotificationChannels from '@/views/monitor/NotificationChannels.vue'
-import PerfIndex from '@/views/performance-testing/index.vue'
-import PerfDashboard from '@/views/performance-testing/Dashboard.vue'
-import PerfProjectManagement from '@/views/performance-testing/ProjectManagement.vue'
-import PerfScenarioList from '@/views/performance-testing/ScenarioList.vue'
-import PerfScenarioEditor from '@/views/performance-testing/ScenarioEditor.vue'
-import PerfExecutionList from '@/views/performance-testing/ExecutionList.vue'
-import PerfExecutionMonitor from '@/views/performance-testing/ExecutionMonitor.vue'
-import PerfExecutionReport from '@/views/performance-testing/ExecutionReport.vue'
-import PerfComparison from '@/views/performance-testing/Comparison.vue'
-import PerfComparisonReports from '@/views/performance-testing/ComparisonReports.vue'
-import PerfScheduledTasks from '@/views/performance-testing/ScheduledTasks.vue'
+// 每个页面按路由加载，多个模块共用同一份布局。
+const Layout = () => import('@/layout/index.vue')
 
 /** @type {import('vue-router').RouteRecordRaw[]} */
 const routes = [
+    {
+        path: '/center',
+        component: Layout,
+        redirect: '/center/tasks',
+        meta: { requiresAuth: true },
+        children: [
+            { path: 'tasks', name: 'CenterTasks', component: () => import('@/views/center/Center.vue') },
+            { path: 'notifications', name: 'CenterNotifications', component: () => import('@/views/center/Center.vue') },
+            { path: 'preferences', name: 'CenterPreferences', component: () => import('@/views/center/Preferences.vue') }
+        ]
+    },
     {
         path: '/',
         redirect: to => ({ path: '/home', query: to.query })
     },
     {
         path: '/home',
-        name: 'Home',
-        component: Home,
+        component: Layout,
+        children: [{ path: '', name: 'Home', component: () => import('@/views/Home.vue') }],
         meta: { requiresAuth: true }
     },
     {
         path: '/login',
         name: 'Login',
-        component: Login,
+        component: () => import('@/views/auth/Login.vue'),
         meta: { requiresGuest: true }
     },
     {
         path: '/register',
         name: 'Register',
-        component: Register,
+        component: () => import('@/views/auth/Register.vue'),
         meta: { requiresGuest: true }
     },
     {
@@ -102,7 +70,7 @@ const routes = [
             {
                 path: 'projects',
                 name: 'Projects',
-                component: ProjectList
+                component: () => import('@/views/projects/ProjectList.vue')
             },
             {
                 path: 'projects/:id',
@@ -127,11 +95,13 @@ const routes = [
             {
                 path: 'testcases/:id',
                 name: 'TestCaseDetail',
+                meta: { resetOnIdChange: true },
                 component: () => import('@/views/testcases/TestCaseDetail.vue')
             },
             {
                 path: 'testcases/:id/edit',
                 name: 'EditTestCase',
+                meta: { resetOnIdChange: true },
                 component: () => import('@/views/testcases/TestCaseEdit.vue')
             },
             {
@@ -177,6 +147,7 @@ const routes = [
             {
                 path: 'executions/:id',
                 name: 'ExecutionDetail',
+                meta: { resetOnIdChange: true },
                 component: () => import('@/views/executions/ExecutionDetailView.vue')
             },
             {
@@ -213,52 +184,52 @@ const routes = [
             {
                 path: 'dashboard',
                 name: 'ApiDashboard',
-                component: ApiDashboard
+                component: () => import('@/views/api-testing/Dashboard.vue')
             },
             {
                 path: 'projects',
                 name: 'ApiProjects',
-                component: ApiProjectManagement
+                component: () => import('@/views/api-testing/ProjectManagement.vue')
             },
             {
                 path: 'interfaces',
                 name: 'ApiInterfaces',
-                component: ApiInterfaceManagement
+                component: () => import('@/views/api-testing/InterfaceManagement.vue')
             },
             {
                 path: 'automation',
                 name: 'ApiAutomation',
-                component: ApiAutomationTesting
+                component: () => import('@/views/api-testing/AutomationTesting.vue')
             },
             {
                 path: 'history',
                 name: 'ApiHistory',
-                component: ApiRequestHistory
+                component: () => import('@/views/api-testing/RequestHistory.vue')
             },
             {
                 path: 'environments',
                 name: 'ApiEnvironments',
-                component: ApiEnvironmentManagement
+                component: () => import('@/views/api-testing/EnvironmentManagement.vue')
             },
             {
                 path: 'reports',
                 name: 'ApiReports',
-                component: ApiReportView
+                component: () => import('@/views/api-testing/ReportView.vue')
             },
             {
                 path: 'scheduled-tasks',
                 name: 'ApiScheduledTasks',
-                component: ApiScheduledTasks
+                component: () => import('@/views/api-testing/ScheduledTasks.vue')
             },
             {
                 path: 'ai-service-config',
                 name: 'ApiAIServiceConfig',
-                component: ApiAIServiceConfig
+                component: () => import('@/views/api-testing/AIServiceConfig.vue')
             },
             {
                 path: 'notification-logs',
                 name: 'ApiNotificationLogs',
-                component: NotificationLogs
+                component: () => import('@/views/notification/NotificationLogs.vue')
             }
         ]
     },
@@ -274,62 +245,62 @@ const routes = [
             {
                 path: 'dashboard',
                 name: 'UiDashboard',
-                component: UiDashboard
+                component: () => import('@/views/ui-automation/dashboard/Dashboard.vue')
             },
             {
                 path: 'projects',
                 name: 'UiProjects',
-                component: UiProjectList
+                component: () => import('@/views/ui-automation/projects/ProjectList.vue')
             },
             {
                 path: 'elements-enhanced',
                 name: 'UiElementsEnhanced',
-                component: UiElementManagerEnhanced
+                component: () => import('@/views/ui-automation/elements/ElementManagerEnhanced.vue')
             },
             {
                 path: 'test-cases',
                 name: 'UiTestCases',
-                component: UiTestCaseManager
+                component: () => import('@/views/ui-automation/test-cases/TestCaseManager.vue')
             },
             {
                 path: 'scripts-enhanced',
                 name: 'UiScriptsEnhanced',
-                component: UiScriptEditorEnhanced
+                component: () => import('@/views/ui-automation/scripts/ScriptEditorEnhanced.vue')
             },
             {
                 path: 'scripts/editor',
                 name: 'UiScriptEditor',
-                component: UiScriptEditorEnhanced
+                component: () => import('@/views/ui-automation/scripts/ScriptEditorEnhanced.vue')
             },
             {
                 path: 'scripts',
                 name: 'UiScripts',
-                component: UiScriptList
+                component: () => import('@/views/ui-automation/scripts/ScriptList.vue')
             },
             {
                 path: 'suites',
                 name: 'UiSuites',
-                component: UiSuiteList
+                component: () => import('@/views/ui-automation/suites/SuiteList.vue')
             },
             {
                 path: 'executions',
                 name: 'UiExecutions',
-                component: UiExecutionList
+                component: () => import('@/views/ui-automation/executions/ExecutionList.vue')
             },
             {
                 path: 'reports',
                 name: 'UiReports',
-                component: UiReportList
+                component: () => import('@/views/ui-automation/reports/ReportList.vue')
             },
             {
                 path: 'scheduled-tasks',
                 name: 'UiScheduledTasks',
-                component: UiScheduledTasks
+                component: () => import('@/views/ui-automation/scheduled-tasks/ScheduledTasks.vue')
             },
             {
                 path: 'notification-logs',
                 name: 'UiNotificationLogs',
-                component: UiNotificationLogs
+                component: () => import('@/views/ui-automation/notification/NotificationLogs.vue')
             }
         ]
     },
@@ -345,17 +316,17 @@ const routes = [
             {
                 path: 'testing',
                 name: 'AITesting',
-                component: UiAITesting
+                component: () => import('@/views/ui-automation/ai/AITesting.vue')
             },
             {
                 path: 'cases',
                 name: 'AICaseList',
-                component: UiAICaseList
+                component: () => import('@/views/ui-automation/ai/AICaseList.vue')
             },
             {
                 path: 'execution-records',
                 name: 'AIExecutionRecords',
-                component: UiAIExecutionRecords
+                component: () => import('@/views/ui-automation/ai/AIExecutionRecords.vue')
             }
         ]
     },
@@ -391,11 +362,13 @@ const routes = [
             {
                 path: ':id',
                 name: 'DefectDetail',
+                meta: { resetOnIdChange: true },
                 component: () => import('@/views/defects/DefectDetail.vue')
             },
             {
                 path: ':id/edit',
                 name: 'DefectEdit',
+                meta: { resetOnIdChange: true },
                 component: () => import('@/views/defects/DefectForm.vue')
             }
         ]
@@ -403,7 +376,7 @@ const routes = [
     {
         path: '/data-factory',
         name: 'DataFactory',
-        component: DataFactory,
+        component: () => import('@/views/data-factory/DataFactory.vue'),
         meta: { requiresAuth: true }
     },
     {
@@ -596,27 +569,27 @@ const routes = [
             {
                 path: 'dashboard',
                 name: 'MonitorDashboard',
-                component: MonitorDashboard
+                component: () => import('@/views/monitor/Dashboard.vue')
             },
             {
                 path: 'checks',
                 name: 'MonitorCheckLogs',
-                component: MonitorCheckLogs
+                component: () => import('@/views/monitor/CheckLogs.vue')
             },
             {
                 path: 'alerts',
                 name: 'MonitorAlerts',
-                component: MonitorAlerts
+                component: () => import('@/views/monitor/Alerts.vue')
             },
             {
                 path: 'targets',
                 name: 'MonitorTargets',
-                component: MonitorTargets
+                component: () => import('@/views/monitor/MonitorTargets.vue')
             },
             {
                 path: 'channels',
                 name: 'NotificationChannels',
-                component: NotificationChannels
+                component: () => import('@/views/monitor/NotificationChannels.vue')
             }
         ]
     },
@@ -632,52 +605,52 @@ const routes = [
             {
                 path: 'dashboard',
                 name: 'PerfDashboard',
-                component: PerfDashboard
+                component: () => import('@/views/performance-testing/Dashboard.vue')
             },
             {
                 path: 'projects',
                 name: 'PerfProjects',
-                component: PerfProjectManagement
+                component: () => import('@/views/performance-testing/ProjectManagement.vue')
             },
             {
                 path: 'scenarios',
                 name: 'PerfScenarios',
-                component: PerfScenarioList
+                component: () => import('@/views/performance-testing/ScenarioList.vue')
             },
             {
                 path: 'scenarios/:id',
                 name: 'PerfScenarioEditor',
-                component: PerfScenarioEditor
+                component: () => import('@/views/performance-testing/ScenarioEditor.vue')
             },
             {
                 path: 'executions',
                 name: 'PerfExecutions',
-                component: PerfExecutionList
+                component: () => import('@/views/performance-testing/ExecutionList.vue')
             },
             {
                 path: 'executions/:id',
                 name: 'PerfExecutionReport',
-                component: PerfExecutionReport
+                component: () => import('@/views/performance-testing/ExecutionReport.vue')
             },
             {
                 path: 'executions/:id/monitor',
                 name: 'PerfExecutionMonitor',
-                component: PerfExecutionMonitor
+                component: () => import('@/views/performance-testing/ExecutionMonitor.vue')
             },
             {
                 path: 'comparison',
                 name: 'PerfComparison',
-                component: PerfComparison
+                component: () => import('@/views/performance-testing/Comparison.vue')
             },
             {
                 path: 'comparison-reports',
                 name: 'PerfComparisonReports',
-                component: PerfComparisonReports
+                component: () => import('@/views/performance-testing/ComparisonReports.vue')
             },
             {
                 path: 'scheduled',
                 name: 'PerfScheduled',
-                component: PerfScheduledTasks
+                component: () => import('@/views/performance-testing/ScheduledTasks.vue')
             }
         ]
     },
@@ -723,7 +696,6 @@ router.beforeEach(async (to, _from, next) => {
     const code = to.query.code
     if (code && to.name !== 'FeishuCallback' && !userStore.accessToken) {
         try {
-            const api = (await import('@/utils/api')).default
             const response = await api.post('/auth/exchange-token/', {
                 action: 'redeem',
                 code: code,
@@ -763,6 +735,13 @@ router.beforeEach(async (to, _from, next) => {
         next('/home')
     } else {
         next()
+    }
+})
+
+// 导航确认前加载业务文案，登录页和工作台只用基础词条。
+router.beforeResolve((to) => {
+    if (!['Login', 'Register', 'FeishuCallback', 'Home'].includes(to.name)) {
+        return loadBusinessMessages()
     }
 })
 

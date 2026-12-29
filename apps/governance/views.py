@@ -30,7 +30,10 @@ def access(request):
 def members(request, module, pk):
     if module not in PROJECTS or not 0 < pk < 2**63:
         raise ValidationError('无效项目类型')
-    project = get_object_or_404(allowed(request.user, module).select_for_update(), pk=pk)
+    # Keep DISTINCT and the membership join out of PostgreSQL's FOR UPDATE.
+    visible = allowed(request.user, module)
+    projects = project_model(module).objects.filter(pk__in=visible)
+    project = get_object_or_404(projects.select_for_update(), pk=pk)
     require(request, module, {pk}, 'manage')
     rows, field = memberships(module)
     rows = rows.filter(**{field: pk}).exclude(user_id=project.owner_id).select_related('user')

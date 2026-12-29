@@ -283,6 +283,7 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
 import { useAccess } from '@/stores/access'
 import { useUserStore } from '@/stores/user'
 const currentUser = useUserStore()
@@ -306,7 +307,7 @@ import {
   getTestCaseList,
   getDevicePool,
   getPackageList,
-  getAppProjects,
+  getAppProjectOptions,
 } from '@/api/app-automation'
 import { getDisplayStatus, formatDateTime } from '@/utils/app-automation-helpers'
 
@@ -655,11 +656,13 @@ const getProgressStatus = (row) => {
 
 // ===== 初始化 =====
 onMounted(() => {
-  getAppProjects({ page_size: 100 }).then(res => { projectList.value = res.data.results || res.data || [] }).catch(() => {})
+  getAppProjectOptions().then(res => { projectList.value = res.data.results || res.data || [] }).catch(() => {})
   loadSuites()
   loadDevices()
   loadPackages()
 })
+
+useProjectPicker('app', projectFilter, projectList, () => { runConfig.value.deviceId = null; loadSuites() })
 </script>
 
 <style scoped lang="scss">

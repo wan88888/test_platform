@@ -137,16 +137,12 @@ ASGI_APPLICATION = 'backend.asgi.application'
 
 DATABASES = {
     'default': {
-        'ENGINE': 'django.db.backends.mysql',
+        'ENGINE': 'django.db.backends.postgresql',
         'NAME': config('DB_NAME', default='testhub'),
-        'USER': config('DB_USER', default='root'),
+        'USER': config('DB_USER', default='testhub'),
         'PASSWORD': config('DB_PASSWORD', default=''),  # 移除硬编码默认密码
         'HOST': config('DB_HOST', default='127.0.0.1'),
-        'PORT': config('DB_PORT', default='3306'),
-        'OPTIONS': {
-            'charset': 'utf8mb4',
-            'init_command': "SET sql_mode='STRICT_TRANS_TABLES'",
-        },
+        'PORT': config('DB_PORT', default='5432'),
     }
 }
 
@@ -193,7 +189,10 @@ AUTH_USER_MODEL = 'users.User'
 FEISHU_LOGIN_ENABLED = config('FEISHU_LOGIN_ENABLED', default=False, cast=bool)
 FEISHU_APP_ID = config('FEISHU_APP_ID', default='')
 FEISHU_APP_SECRET = config('FEISHU_APP_SECRET', default='')
-FEISHU_REDIRECT_URI = config('FEISHU_REDIRECT_URI', default='')
+FEISHU_REDIRECT_URI = config(
+    'FEISHU_REDIRECT_URI', default='http://127.0.0.1:3000/auth/feishu/callback' if DEBUG else '',
+)
+FEISHU_BROWSER_COOKIE_NAME = 'testhub_feishu_browser'
 FEISHU_ALLOWED_TENANT_KEYS = config('FEISHU_ALLOWED_TENANT_KEYS', default='', cast=parse_csv)
 FEISHU_AUTO_CREATE_USER = config('FEISHU_AUTO_CREATE_USER', default=True, cast=bool)
 
@@ -588,4 +587,7 @@ PERF_LOAD_GEN_CPU_WARN = config('PERF_LOAD_GEN_CPU_WARN', default=85.0, cast=flo
 # Production application credentials never include the collector's signing key.
 AUDIT_STORE_URL = config('AUDIT_STORE_URL', default='').rstrip('/')
 AUDIT_STORE_TOKEN = config('AUDIT_STORE_TOKEN', default='')
-AUDIT_STORE_LOCAL = BASE_DIR / '.local' / 'audit-archive' if DEBUG and not AUDIT_STORE_URL else None
+AUDIT_STORE_LOCAL = (
+    BASE_DIR / config('DEBUG_AUDIT_DIR', default='.local/audit-archive')
+    if DEBUG and not AUDIT_STORE_URL else None
+)

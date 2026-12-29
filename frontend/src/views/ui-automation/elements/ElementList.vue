@@ -180,7 +180,7 @@
     <!-- 元素详情对话框 -->
     <el-dialog v-model="showDetailDialog" :title="$t('uiAutomation.element.elementDetail')" width="600px">
       <div v-if="Object.keys(currentElementDetail).length > 0" class="element-detail">
-        <el-descriptions border column="2" :column="{ xs: 1, sm: 2 }">
+        <el-descriptions border :column="2">
           <el-descriptions-item :label="$t('uiAutomation.element.elementName')">{{ currentElementDetail.name }}</el-descriptions-item>
           <el-descriptions-item :label="$t('uiAutomation.element.page')">{{ currentElementDetail.page }}</el-descriptions-item>
           <el-descriptions-item :label="$t('uiAutomation.element.project')">{{ currentElementDetail.project?.name || '-' }}</el-descriptions-item>
@@ -215,11 +215,12 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search, View, Edit, Delete } from '@element-plus/icons-vue'
 import {
-  getUiProjects,
+  getUiProjectOptions,
   getElements,
   createElement,
   updateElement,
@@ -315,7 +316,7 @@ const formatDate = (row, column, cellValue) => {
 // 加载项目列表
 const loadProjects = async () => {
   try {
-    const response = await getUiProjects({ page_size: 100 })
+    const response = await getUiProjectOptions()
     projects.value = response.data.results || response.data
   } catch (error) {
     ElMessage.error(t('uiAutomation.project.messages.loadFailed'))
@@ -591,11 +592,13 @@ onMounted(async () => {
 
   // 如果有项目，默认选择第一个
   if (projects.value.length > 0) {
-    projectId.value = projects.value[0].id
+    projectId.value = projects.value.find(p => p.id === projectId.value)?.id ?? projects.value[0].id
     createForm.project = projectId.value
     await loadElements()
   }
 })
+
+useProjectPicker('ui', projectId, projects, onProjectChange, true)
 </script>
 
 <style scoped>

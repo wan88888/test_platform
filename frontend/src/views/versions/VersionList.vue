@@ -170,6 +170,7 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
 import { ref, reactive, onMounted, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -229,7 +230,7 @@ const fetchVersions = async () => {
 
 const fetchProjects = async () => {
   try {
-    const response = await api.get('/projects/')
+    const response = await api.get('/projects/list/')
     projects.value = response.data.results || response.data || []
   } catch (error) {
     ElMessage.error(t('version.fetchProjectsFailed'))
@@ -400,6 +401,8 @@ onMounted(() => {
   fetchProjects()
   fetchVersions()
 })
+
+useProjectPicker('projects', projectFilter, projects, handleFilter)
 </script>
 
 <style lang="scss" scoped>

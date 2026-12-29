@@ -69,6 +69,12 @@ def check_links(request, model, data, current, ability):
         rows = scoped(target.objects.filter(pk__in=ids), request.user)
         if rows.count() != len(ids):
             raise ValidationError({key: '关联资源不存在或无权访问'})
+        if label == 'testcases.TestCase' and key == 'version_ids':
+            # A union of version projects can include a matching project while
+            # individual versions still belong to a different project.
+            case_projects = current or (selected if selected is not None else as_ids(data.get('project_id', [])))
+            if len(case_projects) != 1 or rows.filter(projects__in=case_projects).count() != len(ids):
+                raise ValidationError({key: '每个版本都必须属于当前项目'})
         groups.append((key, project_ids(rows)))
     if label == 'reviews.TestCaseReviewComment':
         ids = current or next((linked for key, linked in groups if key in ('review', 'review_id')), set())
@@ -76,6 +82,10 @@ def check_links(request, model, data, current, ability):
             raise ValidationError('评论关联的用例必须属于该评审项目')
     elif label in MULTI:
         ids = selected if selected is not None else current
+        if label == 'executions.TestPlan':
+            # A version can cover more projects than the plan, whereas cases
+            # must be a subset of the selected projects.
+            groups = [(key, linked) for key, linked in groups if key != 'version']
         if not ids or any(not linked <= ids for _, linked in groups):
             raise ValidationError('请选择项目，关联资源必须属于所选项目')
     else:

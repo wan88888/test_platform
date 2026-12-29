@@ -1,11 +1,12 @@
 from apps.governance.access import allowed, scoped, as_ids
 from rest_framework.exceptions import ValidationError
 from apps.governance.policy import ProjectAccessMixin
-from rest_framework import viewsets, status
+from rest_framework import pagination, viewsets, status
 from rest_framework.response import Response
 from rest_framework.decorators import action
-from django.utils import timezone
+from rest_framework import serializers
 from django.db import transaction
+from .results import locked_case, record_result
 from .models import TestPlan, TestRun, TestRunCase, TestRunCaseHistory
 from apps.testcases.models import TestCase
 from apps.projects.models import Project
@@ -13,12 +14,37 @@ from .serializers import (TestPlanSerializer, TestRunSerializer, TestRunCaseSeri
                          TestPlanDetailSerializer, TestRunCaseDetailSerializer, 
                          TestRunCaseHistorySerializer)
 
+class TestPlanPagination(pagination.PageNumberPagination):
+    page_size_query_param = 'page_size'
+    max_page_size = 100
+
+
 class TestPlanViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """
     测试计划视图集
     """
     queryset = TestPlan.objects.all().order_by('-created_at')
     serializer_class = TestPlanSerializer
+    pagination_class = TestPlanPagination
+
+    def base_queryset(self):
+        plans = super().base_queryset()
+        if self.action == 'retrieve':
+            return plans.select_related('creator', 'version').prefetch_related(
+                'test_runs__run_cases__testcase__project', 'projects', 'assignees')
+        if self.action != 'list':
+            return plans
+        project = self.request.query_params.get('project')
+        active = self.request.query_params.get('is_active', '').lower()
+        if project:
+            if not project.isdecimal() or len(project) > 18:
+                raise ValidationError({'project': '项目编号无效'})
+            plans = plans.filter(projects__pk=project)
+        if active:
+            if active not in ('true', 'false'):
+                raise ValidationError({'is_active': '计划状态无效'})
+            plans = plans.filter(is_active=active == 'true')
+        return plans.select_related('creator', 'version').prefetch_related('projects').order_by('-created_at', '-pk')
 
     def get_serializer_class(self):
         if self.action == 'retrieve':
@@ -100,11 +126,13 @@ class TestPlanViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
             projects = as_ids(data.get('projects', data.get('project_ids')))
         if not projects:
             raise ValidationError('请选择项目')
-        if 'version' in data:
+        if 'version' in data or plan.version_id and projects != set(plan.projects.values_list('pk', flat=True)):
             from apps.versions.models import Version
             version = None
-            if data['version']:
-                version = scoped(Version.objects.all(), self.request.user).filter(pk__in=as_ids(data['version'])).first()
+            version_id = data.get('version', plan.version_id)
+            if version_id:
+                key = serializers.IntegerField(min_value=1, max_value=10**18).run_validation(version_id)
+                version = scoped(Version.objects.all(), self.request.user).filter(pk=key).first()
                 if not version or not projects <= set(version.projects.values_list('pk', flat=True)):
                     raise ValidationError('版本与项目不匹配')
             plan.version = version
@@ -155,7 +183,7 @@ class TestPlanViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
             testcases = TestCase.objects.filter(
                 project_id__in=allowed(request.user, 'projects').filter(pk__in=project_ids),
                 status__in=['draft', 'active']  # 包含草稿和激活状态的测试用例
-            ).values('id', 'title', 'priority', 'test_type', 'project__name')
+            ).values('id', 'title', 'priority', 'test_type', 'project_id', 'project__name')
             
             return Response({
                 'results': list(testcases)
@@ -174,6 +202,12 @@ class TestPlanViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
 
     @transaction.atomic
     def perform_update(self, serializer):
+        from .results import StaleResult
+        current = TestPlan.objects.select_for_update().filter(pk=serializer.instance.pk).first()
+        revision = self.request.data.get('revision')
+        if (not current or current.updated_at != serializer.instance.updated_at or
+                (revision is not None and serializers.DateTimeField().run_validation(revision) != current.updated_at)):
+            raise StaleResult('测试计划已更新，请重新打开后再保存。')
         self._save_links(serializer.save())
 
 
@@ -185,12 +219,23 @@ class TestRunViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     queryset = TestRun.objects.all().order_by('-created_at')
     serializer_class = TestRunSerializer
 
+    def base_queryset(self):
+        plans = scoped(TestPlan.objects.all(), self.request.user)
+        return super().base_queryset().filter(test_plan__in=plans).prefetch_related('run_cases__testcase')
+
 class TestRunCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     """
     测试执行用例视图集
     """
     http_method_names = ['get', 'patch', 'delete', 'head', 'options']
     queryset = TestRunCase.objects.all()
+
+    def base_queryset(self):
+        rows = super().base_queryset().filter(test_run__test_plan__in=scoped(TestPlan.objects.all(), self.request.user))
+        if self.action == 'retrieve':
+            return rows.select_related('testcase', 'test_run__test_plan').prefetch_related(
+                'testcase__step_details')
+        return rows
 
     def partial_update(self, request, *args, **kwargs):
         return self.update_status(request, pk=kwargs['pk'])
@@ -208,33 +253,9 @@ class TestRunCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
         """
         更新单个用例的执行状态，并自动创建历史记录
         """
-        run_case = self.get_object()
-        new_status = request.data.get('status')
-        actual_result = request.data.get('actual_result', '')
-        comments = request.data.get('comments', '')
-        
-        if new_status not in dict(TestRunCase.STATUS_CHOICES):
-            raise ValidationError({'status': '无效的执行状态'})
-        
-        # 创建历史记录
-        TestRunCaseHistory.objects.create(
-            run_case=run_case,
-            status=new_status,
-            actual_result=actual_result,
-            comments=comments,
-            executed_by=request.user,
-            executed_at=timezone.now()
-        )
-        
-        # 更新执行用例状态
-        run_case.status = new_status
-        run_case.actual_result = actual_result
-        run_case.comments = comments
-        run_case.executed_by = request.user
-        run_case.executed_at = timezone.now()
-        run_case.save()
-        
-        return Response(TestRunCaseDetailSerializer(run_case).data)
+        run_case = locked_case(request, pk)
+        record_result(request, run_case)
+        return Response(TestRunCaseDetailSerializer(run_case, context=self.get_serializer_context()).data)
 
     @action(detail=True, methods=['get'])
     def history(self, request, pk=None):
@@ -242,7 +263,7 @@ class TestRunCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
         获取用例执行历史记录
         """
         run_case = self.get_object()
-        history = run_case.history.all().order_by('-executed_at')
+        history = run_case.history.select_related('executed_by').prefetch_related('attachments').order_by('-executed_at')
         serializer = TestRunCaseHistorySerializer(history, many=True)
         return Response(serializer.data)
 
@@ -252,3 +273,8 @@ class TestRunCaseHistoryViewSet(ProjectAccessMixin, viewsets.ReadOnlyModelViewSe
     """
     queryset = TestRunCaseHistory.objects.all().order_by('-executed_at')
     serializer_class = TestRunCaseHistorySerializer
+
+    def base_queryset(self):
+        plans = scoped(TestPlan.objects.all(), self.request.user)
+        return super().base_queryset().filter(run_case__test_run__test_plan__in=plans).select_related(
+            'executed_by').prefetch_related('attachments')

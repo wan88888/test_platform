@@ -363,6 +363,9 @@
 </template>
 
 <script setup>
+import { useCenter } from '@/stores/center'
+import { useProjectPicker } from '@/composables/useProjectPicker'
+import { getApiProjectOptions } from '@/api/api-testing'
 import { useAccess } from '@/stores/access'
 const access = useAccess()
 import { ref, reactive, onMounted, computed, nextTick } from 'vue'
@@ -490,14 +493,14 @@ const getEnvironmentName = (environmentId) => {
 
 const loadProjects = async () => {
   try {
-    const response = await api.get('/api-testing/projects/')
+    const response = await getApiProjectOptions()
     projects.value = response.data.results || response.data
 
     // 过滤出HTTP项目
     const httpProjects = projects.value.filter(project => project.project_type !== 'WEBSOCKET')
 
-    if (httpProjects.length > 0 && !selectedProject.value) {
-      selectedProject.value = httpProjects[0].id
+    if (httpProjects.length > 0) {
+      selectedProject.value = httpProjects.find(p => p.id === selectedProject.value)?.id ?? httpProjects[0].id
       await onProjectChange()
     } else if (httpProjects.length === 0) {
       // 如果没有HTTP项目，清空选择
@@ -509,55 +512,65 @@ const loadProjects = async () => {
 }
 
 const loadTestSuites = async () => {
-  if (!selectedProject.value) return
+  const project = selectedProject.value
+  if (!project) return
 
   try {
     const response = await api.get('/api-testing/test-suites/', {
-      params: { project: selectedProject.value }
+      params: { project: project }
     })
+    if (project !== selectedProject.value) return
     testSuites.value = response.data.results || response.data
   } catch (error) {
+    if (project !== selectedProject.value) return
     ElMessage.error(t('apiTesting.messages.error.loadTestSuites'))
   }
 }
 
 const loadEnvironments = async () => {
+  const project = selectedProject.value
   try {
     // 获取全局环境 + 当前项目环境
     const response = await api.get('/api-testing/environments/', {
       // 不传递project参数，让后端返回所有可访问的环境（全局+当前项目）
     })
+    if (project !== selectedProject.value) return
     const allEnvironments = response.data.results || response.data
 
     // 过滤当前项目相关或全局环境
     environments.value = allEnvironments.filter(env =>
       env.scope === 'GLOBAL' ||
-      (env.scope === 'LOCAL' && (!selectedProject.value || env.project === selectedProject.value))
+      (env.scope === 'LOCAL' && (!project || env.project === project))
     )
   } catch (error) {
+    if (project !== selectedProject.value) return
     ElMessage.error(t('apiTesting.messages.error.loadEnvironments'))
   }
 }
 
 const loadRequestTree = async () => {
-  if (!selectedProject.value) return
+  const project = selectedProject.value
+  if (!project) return
 
   try {
     // 加载集合
     const collectionsRes = await api.get('/api-testing/collections/', {
-      params: { project: selectedProject.value }
+      params: { project: project }
     })
+    if (project !== selectedProject.value) return
     const collections = collectionsRes.data.results || collectionsRes.data
 
     // 加载请求，传递project参数
     const requestsRes = await api.get('/api-testing/requests/', {
-      params: { project: selectedProject.value }
+      params: { project: project }
     })
+    if (project !== selectedProject.value) return
     const requests = requestsRes.data.results || requestsRes.data
 
     // 构建树形结构
     requestTree.value = buildRequestTree(collections, requests)
   } catch (error) {
+    if (project !== selectedProject.value) return
     ElMessage.error(t('apiTesting.messages.error.loadRequestTree'))
   }
 }
@@ -608,16 +621,18 @@ const buildRequestTree = (collections, requests) => {
 const loadExecutions = async () => {
   if (!selectedSuite.value) return
 
+  const suiteId = selectedSuite.value.id
   executionsLoading.value = true
   try {
     const response = await api.get('/api-testing/test-executions/', {
-      params: { test_suite: selectedSuite.value.id }
+      params: { test_suite: suiteId }
     })
+    if (suiteId !== selectedSuite.value?.id) return
     executions.value = response.data.results || response.data
   } catch (error) {
-    ElMessage.error(t('apiTesting.messages.error.loadExecutionHistory'))
+    if (suiteId === selectedSuite.value?.id) ElMessage.error(t('apiTesting.messages.error.loadExecutionHistory'))
   } finally {
-    executionsLoading.value = false
+    if (suiteId === selectedSuite.value?.id) executionsLoading.value = false
   }
 }
 
@@ -637,6 +652,11 @@ const onProjectChange = async () => {
   }
 
   selectedSuite.value = null
+  testSuites.value = []
+  environments.value = []
+  requestTree.value = []
+  executions.value = []
+  executionsLoading.value = false
   await Promise.all([
     loadTestSuites(),
     loadEnvironments(),
@@ -646,6 +666,7 @@ const onProjectChange = async () => {
 
 const selectSuite = (suite) => {
   selectedSuite.value = suite
+  executions.value = []
   loadExecutions()
 }
 
@@ -667,9 +688,11 @@ const handleSuiteAction = async ({ action, suite }) => {
 }
 
 const runTestSuite = async (suite) => {
+  if (!await useCenter().confirm('api', suite.id)) return
   running.value = true
   try {
-    const response = await api.post(`/api-testing/test-suites/${suite.id}/execute/`)
+    const response = await api.post(`/api-testing/test-suites/${suite.id}/execute/`, {}, { timeout: 600000 })
+    if (suite.project !== selectedProject.value) return
     currentExecution.value = response.data
     showExecutionDialog.value = true
     await loadExecutions()
@@ -864,6 +887,7 @@ const reloadCurrentSuite = async () => {
     // 重新加载当前测试套件的详细信息
     const response = await api.get(`/api-testing/test-suites/${selectedSuite.value.id}/`)
     const updatedSuite = response.data
+    if (updatedSuite.id !== selectedSuite.value?.id) return
 
     // 强制重新设置响应式数据
     selectedSuite.value = { ...updatedSuite }
@@ -891,6 +915,8 @@ const formatExecutionResults = (results) => {
 onMounted(() => {
   loadProjects()
 })
+
+useProjectPicker('api', selectedProject, httpProjects, onProjectChange, true)
 </script>
 
 <style scoped>

@@ -7,11 +7,8 @@ import logging
 from typing import List, Dict, Any, Optional
 from datetime import datetime
 
-try:
-    from PyPDF2 import PdfReader
-except ImportError:
-    from PyPDF2 import PdfFileReader as PdfReader
-    
+from pypdf import PdfReader
+
 try:
     import docx
 except ImportError:
@@ -31,12 +28,9 @@ class DocumentProcessor:
     def extract_text_from_pdf(file_path: str) -> str:
         """从PDF文件提取文本"""
         try:
-            text = ""
             with open(file_path, 'rb') as file:
-                pdf_reader = PdfReader(file)
-                for page in pdf_reader.pages:
-                    text += page.extract_text() + "\n"
-            return text.strip()
+                reader = PdfReader(file)
+                return "\n".join(page.extract_text() or "" for page in reader.pages).strip()
         except Exception as e:
             logger.error(f"PDF文本提取失败: {e}")
             return f"PDF文本提取失败: {str(e)}"

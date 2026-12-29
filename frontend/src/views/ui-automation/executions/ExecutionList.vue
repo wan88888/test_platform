@@ -1,8 +1,11 @@
 <template>
   <div class="page-container">
+    <el-tag v-if="recordId" closable @close="$router.replace({ path: $route.path })">
+      {{ $t('work.record') }} #{{ recordId }}
+    </el-tag>
     <div class="page-header">
       <h1 class="page-title">{{ $t('uiAutomation.execution.title') }}</h1>
-      <el-select v-model="projectId" :placeholder="$t('uiAutomation.common.selectProject')" style="width: 200px; margin-right: 15px" @change="onProjectChange">
+      <el-select :model-value="projectId" :placeholder="$t('uiAutomation.common.selectProject')" style="width: 200px; margin-right: 15px" @change="switchProject">
         <el-option v-for="project in projects" :key="project.id" :label="project.name" :value="project.id" />
       </el-select>
     </div>
@@ -262,13 +265,18 @@
 </template>
 
 <script setup>
+import { useCenter } from '@/stores/center'
+import { useRoute } from 'vue-router'
+const focus = useRoute().query.focus
+const recordId = /^\d+$/.test(focus) ? Number(focus) : undefined
+import { useProjectPicker } from '@/composables/useProjectPicker'
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, View, WarningFilled, Refresh } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import {
   getTestCaseExecutions,
-  getUiProjects,
+  getUiProjectOptions,
   deleteTestCaseExecution,
   batchDeleteTestCaseExecutions,
   runTestCase
@@ -436,7 +444,7 @@ const parseExecutionLogs = (logs) => {
 // 加载项目列表
 const loadProjects = async () => {
   try {
-    const response = await getUiProjects({ page_size: 100 })
+    const response = await getUiProjectOptions()
     projects.value = response.data.results || response.data
   } catch (error) {
     ElMessage.error(t('uiAutomation.project.messages.loadFailed'))
@@ -449,6 +457,7 @@ const loadExecutions = async () => {
   loading.value = true
   try {
     const params = {
+      id: recordId,
       page: pagination.currentPage,
       page_size: pagination.pageSize,
       ...queryParams
@@ -575,6 +584,9 @@ const handleRerun = async () => {
     return
   }
 
+  if (!await useCenter().confirm('ui', rerunFormData.testCaseId, {
+    engine: rerunFormData.engine, browser: rerunFormData.browser
+  })) return
   rerunning.value = true
   try {
     const response = await runTestCase(rerunFormData.testCaseId, {
@@ -614,10 +626,12 @@ const handleRerun = async () => {
 onMounted(async () => {
   await loadProjects()
   if (projects.value.length > 0) {
-    projectId.value = projects.value[0].id
+    projectId.value = projects.value.find(p => p.id === projectId.value)?.id ?? projects.value[0].id
   }
   await loadExecutions()
 })
+
+const switchProject = useProjectPicker('ui', projectId, projects, onProjectChange, true)
 </script>
 
 <style scoped lang="scss">

@@ -386,7 +386,7 @@ import { Search, DataAnalysis } from '@element-plus/icons-vue'
 import {
   getExecutionList, deleteExecution,
   getTestSuiteList, getTestSuiteExecutions,
-  getAppProjects,
+  getAppProjectOptions,
 } from '@/api/app-automation.js'
 import { getExecutionStatusType, getExecutionStatusText, getDisplayStatus, formatDateTime } from '@/utils/app-automation-helpers.js'
 
@@ -402,7 +402,7 @@ function onTabChange(tab) {
 }
 
 onMounted(() => {
-  getAppProjects({ page_size: 100 }).then(res => { projectList.value = res.data.results || res.data || [] }).catch(() => {})
+  getAppProjectOptions().then(res => { projectList.value = res.data.results || res.data || [] }).catch(() => {})
   loadSuiteReports()
 })
 

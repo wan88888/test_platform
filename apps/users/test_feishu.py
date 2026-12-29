@@ -64,7 +64,7 @@ class FeishuLoginTests(TestCase):
                     'https://testhub.example/login', 'https://testhub.example/auth/feishu/callback?next=evil']:
             with self.subTest(uri=uri), override_settings(DEBUG=False, FEISHU_REDIRECT_URI=uri):
                 self.assertFalse(self.client.get('/api/auth/feishu/config/').data['enabled'])
-        with override_settings(DEBUG=True, FEISHU_REDIRECT_URI='http://127.0.0.1:3001/auth/feishu/callback'):
+        with override_settings(DEBUG=True, FEISHU_REDIRECT_URI='http://127.0.0.1:3000/auth/feishu/callback'):
             self.assertTrue(self.client.get('/api/auth/feishu/config/').data['enabled'])
 
     def test_authorization_is_bound_to_browser_and_pkce(self):
@@ -80,6 +80,19 @@ class FeishuLoginTests(TestCase):
         self.assertTrue(response.cookies[COOKIE_NAME]['httponly'])
         self.assertTrue(response.cookies[COOKIE_NAME]['secure'])
         self.assertEqual(response.cookies[COOKIE_NAME]['samesite'], 'Lax')
+
+    def test_authorization_and_token_exchange_use_port_3000(self):
+        origin = 'http://127.0.0.1:3000'
+        redirect = origin + '/auth/feishu/callback'
+        with override_settings(DEBUG=True, FEISHU_REDIRECT_URI=redirect):
+            wrong = self.client.post('/api/auth/feishu/authorize/', HTTP_ORIGIN='http://127.0.0.1:3001')
+            self.assertEqual(wrong.status_code, 400)
+            response = self.client.post('/api/auth/feishu/authorize/', HTTP_ORIGIN=origin)
+            self.assertEqual(response.status_code, 200)
+            query = parse_qs(urlsplit(response.data['authorize_url']).query)
+            self.assertEqual(query['redirect_uri'], [redirect])
+            self.assertEqual(self.finish(query['state'][0]).status_code, 200)
+            self.assertEqual(self.post_mock.call_args.kwargs['json']['redirect_uri'], redirect)
 
     def test_wrong_origin_cannot_start(self):
         response = self.client.post('/api/auth/feishu/authorize/', HTTP_ORIGIN='https://attacker.example')

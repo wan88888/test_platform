@@ -923,7 +923,7 @@ import {
   getAppElementList,
   getAppImageCategories,
   getDeviceList,
-  getAppProjects
+  getAppProjectOptions
 } from '@/api/app-automation'
 
 // Route
@@ -1143,7 +1143,7 @@ onMounted(async () => {
             loadComponentPalette(), 
             loadCustomComponentPalette(),
             loadImageCategoryOptions(),  // 加载图片分类选项
-            getAppProjects({ page_size: 100 }).then(res => { projectList.value = res.data.results || res.data || [] })
+            getAppProjectOptions().then(res => { projectList.value = res.data.results || res.data || [] })
         ])
 
         const caseId = route.query.case_id

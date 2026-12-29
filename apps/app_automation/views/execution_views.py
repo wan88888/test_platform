@@ -30,7 +30,7 @@ class AppTestExecutionViewSet(ProjectAccessMixin, DestroyModelMixin, viewsets.Re
     serializer_class = AppTestExecutionSerializer
     permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend, SearchFilter]
-    filterset_fields = ['status', 'test_case']
+    filterset_fields = ['id', 'status', 'test_case']
     search_fields = ['test_case__name', 'user__username', 'device__name', 'device__device_id']
     pagination_class = AppPagination
     
@@ -52,7 +52,8 @@ class AppTestExecutionViewSet(ProjectAccessMixin, DestroyModelMixin, viewsets.Re
         # 支持按项目间接过滤（通过 test_case.project）
         project_id = self.request.query_params.get('project')
         if project_id:
-            queryset = queryset.filter(test_case__project_id=project_id)
+            queryset = queryset.filter(Q(test_case__project_id=project_id) |
+                                       Q(test_case=None, test_suite__project_id=project_id))
 
         search_value = (self.request.query_params.get('search') or '').strip()
         if not search_value:

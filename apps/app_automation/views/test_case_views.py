@@ -51,7 +51,7 @@ class AppTestCaseViewSet(ProjectAccessMixin, ProjectResourceScope, viewsets.Mode
     permission_classes = [IsAuthenticated]
     pagination_class = AppPagination
     filter_backends = [DjangoFilterBackend, SearchFilter]
-    filterset_fields = ['project', 'app_package']
+    filterset_fields = ['id', 'project', 'app_package']
     search_fields = ['name']
     
     def perform_create(self, serializer):

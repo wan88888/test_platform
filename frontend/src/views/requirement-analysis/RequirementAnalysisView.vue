@@ -486,7 +486,7 @@ export default {
     },
     async loadProjects() {
       try {
-        const response = await api.get('/projects/')
+        const response = await api.get('/projects/list/')
         this.projects = response.data.results || response.data
       } catch (error) {
         console.error(this.$t('requirementAnalysis.loadProjectsFailed'), error)

@@ -2,11 +2,9 @@
 """
 APP UI Flow 测试
 """
-import os
 import logging
 import pytest
 import allure
-from apps.app_automation.device_access import authorized_case
 from apps.app_automation.models import AppTestExecution
 from apps.app_automation.utils.airtest_base import AirtestBase
 from apps.app_automation.runners.ui_flow_runner import UiFlowRunner
@@ -78,26 +76,27 @@ def _make_progress_callback(execution_id):
 class TestAppFlow:
     """APP UI Flow 测试类"""
     
-    @pytest.fixture(scope="class")
-    def airtest(self, device_id, username, execution_id, test_case_id):
+    @pytest.fixture
+    def airtest(self, flow_context):
         """Airtest 基础环境"""
-        authorized_case(execution_id, test_case_id, device_id, os.environ.get('APP_DEVICE_LEASE'))
-        airtest_base = AirtestBase(device_id=device_id, username=username)
+        flow_context.authorized_case()
+        airtest_base = AirtestBase(device_id=flow_context.device_id, username=flow_context.username)
         
         # 设置环境
         if not airtest_base.setup_airtest():
             pytest.fail("Airtest 环境设置失败")
         
-        yield airtest_base
-        
-        # 清理
-        airtest_base.teardown_airtest()
+        try:
+            yield airtest_base
+        finally:
+            airtest_base.teardown_airtest()
     
     @allure.story("执行UI Flow")
-    def test_execute_ui_flow(self, test_case_id, package_name, execution_id, device_id, airtest, username):
+    def test_execute_ui_flow(self, flow_context, airtest):
         """执行 UI Flow 测试"""
         # 获取测试用例
-        test_case = authorized_case(execution_id, test_case_id, device_id, os.environ.get('APP_DEVICE_LEASE'))
+        test_case = flow_context.authorized_case()
+        package_name = flow_context.package_name
         allure.dynamic.title(f"用例名称: {test_case.name}")
         allure.dynamic.suite("APP自动化测试")
         
@@ -112,7 +111,7 @@ class TestAppFlow:
             )
         
         # 执行 UI Flow
-        runner = UiFlowRunner(username=username, test_case=test_case)
+        runner = UiFlowRunner(username=flow_context.username, test_case=test_case)
         
         if isinstance(test_case.ui_flow, list):
             ui_flow = test_case.ui_flow
@@ -123,7 +122,7 @@ class TestAppFlow:
         variables = test_case.variables or []
         
         # 创建进度回调
-        progress_callback = _make_progress_callback(execution_id)
+        progress_callback = _make_progress_callback(flow_context.execution_id)
         
         with allure.step("执行 UI Flow"):
             result = runner.run(

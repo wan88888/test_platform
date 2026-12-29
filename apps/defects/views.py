@@ -1,4 +1,8 @@
-from apps.governance.access import allowed
+from apps.governance.access import allowed, as_ids
+from apps.executions.models import ExecutionAttachment, TestRunCase
+from apps.executions.serializers import TestRunCaseDetailSerializer
+from apps.executions.results import execution_version, locked_case, record_result
+from rest_framework.exceptions import ValidationError
 from apps.governance.policy import ProjectAccessMixin
 import csv
 import os
@@ -22,6 +26,7 @@ from rest_framework.response import Response
 from apps.projects.models import Project, ProjectMember
 from apps.users.models import User
 from apps.versions.models import Version
+from .attachments import validate_attachment
 from .models import Defect, DefectAttachment, DefectComment, DefectTransition
 from .serializers import (
     DefectActionSerializer,
@@ -41,36 +46,6 @@ class DefectPagination(PageNumberPagination):
 
 
 class DefectViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
-    attachment_max_size = 10 * 1024 * 1024
-    allowed_attachment_extensions = {
-        '.txt',
-        '.log',
-        '.pdf',
-        '.png',
-        '.jpg',
-        '.jpeg',
-        '.gif',
-        '.webp',
-        '.doc',
-        '.docx',
-        '.xls',
-        '.xlsx',
-        '.zip',
-    }
-    allowed_attachment_content_types = {
-        'text/plain',
-        'application/pdf',
-        'image/png',
-        'image/jpeg',
-        'image/gif',
-        'image/webp',
-        'application/msword',
-        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-        'application/vnd.ms-excel',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'application/zip',
-        'application/x-zip-compressed',
-    }
     queryset = Defect.objects.all()
     permission_classes = [permissions.IsAuthenticated]
     pagination_class = DefectPagination
@@ -168,6 +143,16 @@ class DefectViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
 
     def apply_query_filters(self, queryset):
         params = self.request.query_params
+        scope = params.get('scope')
+        if scope == 'mine':
+            queryset = queryset.filter(assignee=self.request.user)
+        elif scope == 'verifyMine':
+            queryset = queryset.filter(reporter=self.request.user, status='resolved')
+        elif scope == 'critical':
+            queryset = queryset.filter(severity__in=['critical', 'blocker'])
+        elif scope == 'week':
+            today = timezone.localdate()
+            queryset = queryset.filter(created_at__date__range=(today - timedelta(days=today.weekday()), today))
         exact_filters = {
             'project': 'project_id',
             'version': 'version_id',
@@ -243,11 +228,89 @@ class DefectViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
         headers = self.get_success_headers(serializer.data)
         return Response(DefectDetailSerializer(serializer.instance).data, status=status.HTTP_201_CREATED, headers=headers)
 
+    @action(detail=False, methods=['post'], url_path='from-execution')
+    @transaction.atomic
+    def from_execution(self, request):
+        row = locked_case(request, request.data.get('run_case_id'))
+        if request.data.get('status') not in ('failed', 'blocked'):
+            raise ValidationError({'status': '请先选择失败或阻塞'})
+        case = row.testcase
+        version = execution_version(row, request.user)
+        steps = list(case.step_details.all())
+        if not isinstance(request.data.get('description', ''), str):
+            raise ValidationError({'description': '描述必须是文本'})
+        comments = request.data.get('comments', row.comments)
+        payload = {
+            'project_id': row.test_run.project_id,
+            'related_testcase_id': case.pk,
+            'version_id': version.pk if version else None,
+            'title': request.data.get('title', case.title[:300]),
+            'description': '\n\n'.join(filter(None, [
+                f'前置条件\n{case.preconditions}' if case.preconditions else '',
+                request.data.get('description', ''),
+                f'执行备注\n{comments}' if comments else '',
+            ])),
+            'actual_result': request.data.get('actual_result', row.actual_result),
+            'reproduce_steps': '\n'.join(f'{s.step_number}. {s.action}' for s in steps) or case.steps,
+            'expected_result': '\n'.join([*(f'{s.step_number}. {s.expected}' for s in steps), case.expected_result]).strip(),
+            'severity': request.data.get('severity', 'major'),
+            'priority': request.data.get('priority', 'p2'),
+            'source': 'manual',
+        }
+        serializer = DefectWriteSerializer(data=payload)
+        serializer.is_valid(raise_exception=True)
+        evidence = request.data.getlist('evidence') if hasattr(request.data, 'getlist') else request.data.get('evidence', [])
+        ids = as_ids(evidence)
+        reuse = list(ExecutionAttachment.objects.filter(history__run_case=row, pk__in=ids))
+        if len(reuse) != len(ids):
+            raise ValidationError({'evidence': '只能引用当前执行用例的附件'})
+        self.perform_create(serializer)
+        record_result(request, row, serializer.instance, reuse)
+        data = DefectDetailSerializer(serializer.instance).data
+        data['result'] = TestRunCaseDetailSerializer(row, context=self.get_serializer_context()).data
+        return Response(data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'])
+    @transaction.atomic
+    def regression(self, request, pk=None):
+        row = locked_case(request, request.data.get('run_case_id'))
+        defect = Defect.objects.select_for_update().filter(pk=pk).first()
+        if not defect:
+            raise ValidationError('缺陷已删除')
+        if (defect.pk not in row.defects or row.testcase_id != defect.related_testcase_id
+                or row.test_run.project_id != defect.project_id
+                or not row.history.filter(defect=defect).exists()):
+            raise ValidationError('缺陷与当前执行用例不匹配')
+        if defect.status != 'resolved':
+            raise ValidationError('仅待回归缺陷可以提交回归结果')
+        result = request.data.get('status')
+        if result not in ('passed', 'failed'):
+            raise ValidationError('回归结果必须是通过或失败')
+        passed = result == 'passed'
+        action_name = 'verify' if passed else 'reopen'
+        roles = {'owner', 'admin', 'tester'}
+        if not passed:
+            roles.add('developer')
+        error = self.ensure_defect_action_permission(defect, roles, self.ACTION_SELF_ROLES[action_name])
+        if error:
+            return error
+        updates = {'verifier': request.user} if passed else {'resolved_at': None, 'closed_at': None}
+        response = self.transition_defect(
+            defect, 'verified' if passed else 'reopened',
+            f'回归执行 #{row.pk} · ' + ('通过' if passed else '失败'), **updates)
+        if response.status_code == 200:
+            record_result(request, row, defect)
+            response.data['result'] = TestRunCaseDetailSerializer(row, context=self.get_serializer_context()).data
+        return response
+
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop('partial', False)
         instance = self.get_object()
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
+        if (serializer.validated_data['related_testcase'] != instance.related_testcase
+                and instance.execution_history.exists()):
+            raise ValidationError({'related_testcase_id': '已有执行记录的缺陷不能变更关联用例'})
         access_error = self.ensure_project_access(serializer.validated_data.get('project', instance.project))
         if access_error:
             return access_error
@@ -262,7 +325,17 @@ class DefectViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
         role_error = self.ensure_project_role(instance.project, {'owner', 'admin'})
         if role_error:
             return role_error
-        return super().destroy(request, *args, **kwargs)
+        self.perform_destroy(instance)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @transaction.atomic
+    def perform_destroy(self, instance):
+        # The report counts the run-case JSON links even after the defect is gone.
+        rows = instance.execution_history.values_list('run_case_id', flat=True)
+        for row in TestRunCase.objects.select_for_update().filter(pk__in=rows):
+            row.defects = [pk for pk in row.defects if pk != instance.pk]
+            row.save(update_fields=['defects', 'updated_at'])
+        super().perform_destroy(instance)
 
     @action(detail=True, methods=['post'])
     def assign(self, request, pk=None):
@@ -399,7 +472,7 @@ class DefectViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
         upload_file = request.FILES.get('file')
         if not upload_file:
             return Response({'file': '附件文件不能为空'}, status=status.HTTP_400_BAD_REQUEST)
-        validation_error = self.validate_attachment(upload_file)
+        validation_error = validate_attachment(upload_file)
         if validation_error:
             return validation_error
         attachment = DefectAttachment.objects.create(
@@ -646,30 +719,6 @@ class DefectViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                 except Exception:
                     continue
         return 'Helvetica'
-
-    def validate_attachment(self, upload_file):
-        ext = os.path.splitext(upload_file.name)[1].lower()
-        if ext not in self.allowed_attachment_extensions:
-            allowed = '、'.join(sorted(self.allowed_attachment_extensions))
-            return Response(
-                {'file': f'不支持的附件类型，请上传以下格式之一：{allowed}'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        if upload_file.size > self.attachment_max_size:
-            return Response(
-                {'file': '附件大小不能超过 10MB'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        content_type = (upload_file.content_type or '').lower()
-        if content_type and content_type not in self.allowed_attachment_content_types:
-            return Response(
-                {'file': f'不支持的附件内容类型：{content_type}'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        return None
 
     def export_excel(self, queryset):
         workbook = Workbook()

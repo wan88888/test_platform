@@ -118,7 +118,7 @@
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { getApiProjects, getApiRequests, getApiCollections } from '@/api/api-testing'
+import { getApiProjectOptions, getApiRequests, getApiCollections } from '@/api/api-testing'
 import { importStepsFromApi, getPerfScenario } from '@/api/performance-testing'
 
 // 导入 URL 中常见的 baseUrl 变量引用，仅用于在界面上展示（避免写进 i18n 触发插值陷阱）
@@ -232,7 +232,7 @@ watch(() => props.modelValue, (v) => {
 
 async function loadProjects() {
   try {
-    const res = await getApiProjects({ page_size: 200 })
+    const res = await getApiProjectOptions()
     projects.value = res.data.results || res.data || []
   } catch (e) { /* ignore */ }
 }

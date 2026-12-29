@@ -239,14 +239,16 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
+import { toRef as projectRef } from 'vue'
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Back, Refresh } from '@element-plus/icons-vue'
-import * as echarts from 'echarts'
+import * as echarts from '@/utils/charts'
 import {
-  getPerfProjects,
+  getPerfProjectOptions,
   getPerfScenarios,
   getPerfExecutions,
   comparePerfExecutions,
@@ -322,7 +324,7 @@ let chart = null
 // ------------------------------------------------------------------ //
 async function loadProjects() {
   try {
-    const res = await getPerfProjects({ page_size: 200 })
+    const res = await getPerfProjectOptions()
     projects.value = res.data.results || res.data || []
   } catch (e) {
     projects.value = []
@@ -610,6 +612,8 @@ onBeforeUnmount(() => {
   chart?.dispose()
   chart = null
 })
+
+useProjectPicker('perf', projectRef(filters, 'project'), projects, onProjectChange)
 </script>
 
 <style lang="scss" scoped>

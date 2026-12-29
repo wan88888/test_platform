@@ -11,6 +11,10 @@ export function getDashboardStats() {
 // UI项目相关API
 
 // 获取UI项目列表
+export function getUiProjectOptions() {
+  return request.get('/projects/list/', { params: { module: 'ui' } })
+}
+
 export function getUiProjects(params) {
   return request({
     url: '/ui-automation/projects/',

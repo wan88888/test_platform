@@ -94,7 +94,6 @@
       <div class="mode-footer">
         <el-button size="small" :icon="Monitor" :loading="testing" @click="runDebugTest">&#x26A1; 调试测试</el-button>
       </div>
-      <DebugTestResult v-if="testResult" :result="testResult" @close="testResult=null" />
     </div>
 
     <!-- JSON 模式 -->
@@ -105,7 +104,6 @@
       <div class="mode-footer">
         <el-button size="small" :icon="Monitor" :loading="testing" @click="runDebugTest">&#x26A1; 调试测试</el-button>
       </div>
-      <DebugTestResult v-if="testResult" :result="testResult" @close="testResult=null" />
     </div>
 
     <!-- 调试模式 -->

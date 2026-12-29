@@ -1,1035 +1,712 @@
 <template>
-  <div class="home-container">
-    <div class="content-wrapper">
-      <div class="header-actions">
-        <!-- PC：语言、用户分开 -->
-        <div class="header-actions-pc">
-          <el-dropdown @command="handleLanguageChange" class="language-dropdown">
-            <span class="el-dropdown-link">
-              <span class="language-icon">{{ currentLanguage === 'zh-cn' ? '🇨🇳' : '🇺🇸' }}</span>
-              <span class="language-text">{{ $t('home.language.current') }}</span>
-              <el-icon class="el-icon--right"><arrow-down /></el-icon>
-            </span>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="zh-cn" :disabled="currentLanguage === 'zh-cn'">
-                  <span class="dropdown-flag">🇨🇳</span> {{ $t('home.language.zhCN') }}
-                </el-dropdown-item>
-                <el-dropdown-item command="en" :disabled="currentLanguage === 'en'">
-                  <span class="dropdown-flag">🇺🇸</span> {{ $t('home.language.en') }}
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-
-          <el-dropdown @command="handleCommand">
-            <span class="el-dropdown-link">
-              <el-avatar :size="32" :src="userStore.avatarUrl" :icon="UserFilled" />
-              <span class="username">{{ userStore.displayName || $t('home.user') }}</span>
-              <el-icon class="el-icon--right"><arrow-down /></el-icon>
-            </span>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="logout">{{ $t('home.logout') }}</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-        </div>
-
-        <!-- 移动端：合并菜单 -->
-        <div class="header-actions-mobile">
-          <el-dropdown trigger="click" @command="handleHeaderCommand">
-            <span class="user-menu-trigger">
-              <span class="avatar-wrap">
-                <el-avatar :size="28" :src="userStore.avatarUrl" :icon="UserFilled" />
-                <span class="lang-badge">{{ currentLanguage === 'zh-cn' ? '🇨🇳' : '🇺🇸' }}</span>
-              </span>
-              <el-icon class="trigger-arrow"><ArrowDown /></el-icon>
-            </span>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item command="zh-cn" :disabled="currentLanguage === 'zh-cn'">
-                  <span class="dropdown-flag">🇨🇳</span> {{ $t('home.language.zhCN') }}
-                </el-dropdown-item>
-                <el-dropdown-item command="en" :disabled="currentLanguage === 'en'">
-                  <span class="dropdown-flag">🇺🇸</span> {{ $t('home.language.en') }}
-                </el-dropdown-item>
-                <el-dropdown-item command="logout" divided>
-                  {{ $t('home.logout') }}
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-        </div>
+  <div class="workspace">
+    <div class="welcome">
+      <div>
+        <h1>{{ t('work.' + greeting) }}{{ locale === 'zh-cn' ? '，' : ', ' }}{{ user.displayName }}</h1>
+        <div class="date">{{ date }}　·　{{ t('work.personal') }}</div>
       </div>
-
-      <h1 class="main-title">{{ $t('home.title') }}</h1>
-      <p class="subtitle">{{ $t('home.subtitle') }}</p>
-
-      <div class="cards-container">
-        <!-- AI用例生成 -->
-        <div class="nav-card" @click="handleNavigate('ai')" role="button" tabindex="0">
-          <div class="card-icon ai-icon">
-            <el-icon><MagicStick /></el-icon>
-          </div>
-          <h3>{{ $t('home.aiCaseGeneration') }}</h3>
-          <p>{{ $t('home.aiCaseGenerationDesc') }}</p>
-        </div>
-
-        <!-- 接口测试 -->
-        <div class="nav-card" @click="handleNavigate('api')" role="button" tabindex="0">
-          <div class="card-icon api-icon">
-            <el-icon><Link /></el-icon>
-          </div>
-          <h3>{{ $t('home.apiTesting') }}</h3>
-          <p>{{ $t('home.apiTestingDesc') }}</p>
-        </div>
-
-        <!-- UI自动化测试 -->
-        <div class="nav-card" @click="handleNavigate('ui')" role="button" tabindex="0">
-          <div class="card-icon ui-icon">
-            <el-icon><Monitor /></el-icon>
-          </div>
-          <h3>{{ $t('home.uiAutomation') }}</h3>
-          <p>{{ $t('home.uiAutomationDesc') }}</p>
-        </div>
-
-        <!-- Bug缺陷管理 -->
-        <div class="nav-card" @click="handleNavigate('defects')" role="button" tabindex="0">
-          <div class="card-icon defects-icon">
-            <el-icon><Tickets /></el-icon>
-          </div>
-          <h3>{{ $t('home.defectManagement') }}</h3>
-          <p>{{ $t('home.defectManagementDesc') }}</p>
-        </div>
-
-        <!-- 数据工厂 -->
-        <div class="nav-card" @click="handleNavigate('data')" role="button" tabindex="0">
-          <div class="card-icon data-icon">
-            <el-icon><DataLine /></el-icon>
-          </div>
-          <h3>{{ $t('home.dataFactory') }}</h3>
-          <p>{{ $t('home.dataFactoryDesc') }}</p>
-        </div>
-
-        <!-- APP自动化测试 -->
-        <div class="nav-card" @click="handleNavigate('app')" role="button" tabindex="0">
-          <div class="card-icon app-icon">
-            <el-icon><Cellphone /></el-icon>
-          </div>
-          <h3>{{ $t('home.appAutomation') }}</h3>
-          <p>{{ $t('home.appAutomationDesc') }}</p>
-        </div>
-
-        <!-- AI 智能模式 -->
-        <div class="nav-card" @click="handleNavigate('ai-intelligent')" role="button" tabindex="0">
-          <div class="card-icon ai-intelligent-icon">
-            <el-icon><Cpu /></el-icon>
-          </div>
-          <h3>{{ $t('home.aiIntelligentMode') }}</h3>
-          <p>{{ $t('home.aiIntelligentModeDesc') }}</p>
-        </div>
-        <!-- AI评测师 -->
-        <div class="nav-card" @click="handleNavigate('assistant')" role="button" tabindex="0">
-          <div class="card-icon assistant-icon">
-            <el-icon><ChatDotRound /></el-icon>
-          </div>
-          <h3>{{ $t('home.aiEvaluator') }}</h3>
-          <p>{{ $t('home.aiEvaluatorDesc') }}</p>
-        </div>
-        <!-- 配置中心 -->
-        <div class="nav-card" @click="handleNavigate('config')" role="button" tabindex="0">
-          <div class="card-icon config-icon">
-            <el-icon><Setting /></el-icon>
-          </div>
-          <h3>{{ $t('home.configCenter') }}</h3>
-          <p>{{ $t('home.configCenterDesc') }}</p>
-        </div>
-
-        <!-- 智能评分器 -->
-        <div class="nav-card" @click="handleNavigate('judge')" role="button" tabindex="0">
-          <div class="card-icon judge-icon">
-            <el-icon><Select /></el-icon>
-          </div>
-          <h3>{{ $t('llmJudge.title') }}</h3>
-          <p>{{ $t('llmJudge.subtitle') }}</p>
-        </div>
-
-        <!-- 性能测试 -->
-        <div class="nav-card" @click="handleNavigate('performance')" role="button" tabindex="0">
-          <div class="card-icon perf-icon">
-            <el-icon><Odometer /></el-icon>
-          </div>
-          <h3>{{ $t('home.performanceTesting') }}</h3>
-          <p>{{ $t('home.performanceTestingDesc') }}</p>
-        </div>
-
-        <!-- 监控中心 -->
-        <div class="nav-card" @click="handleNavigate('monitor')" role="button" tabindex="0">
-          <div class="card-icon monitor-icon">
-            <el-icon><Odometer /></el-icon>
-          </div>
-          <h3>{{ $t('home.monitorCenter') }}</h3>
-          <p>{{ $t('home.monitorCenterDesc') }}</p>
-        </div>
-
-        <!-- MCP 管理端 -->
-        <div class="nav-card" @click="handleNavigate('mcp')" role="button" tabindex="0">
-          <div class="card-icon mcp-icon">
-            <el-icon><Connection /></el-icon>
-          </div>
-          <h3>{{ $t('home.mcpConsole') }}</h3>
-          <p>{{ $t('home.mcpConsoleDesc') }}</p>
-        </div>
-
-        <!-- 文档中心 -->
-        <div class="nav-card" @click="handleNavigate('docs')" role="button" tabindex="0">
-          <div class="card-icon docs-icon">
-            <el-icon><Document /></el-icon>
-          </div>
-          <h3>{{ $t('home.docsCenter') }}</h3>
-          <p>{{ $t('home.docsCenterDesc') }}</p>
-        </div>
+      <div class="actions">
+        <el-button
+          :title="t('work.refresh')"
+          :aria-label="t('work.refresh')"
+          icon="Refresh"
+          :loading="loading"
+          @click="refresh()"
+        />
+        <el-button icon="Setting" @click="customize">{{ t('work.custom') }}</el-button>
       </div>
     </div>
 
-    <el-dialog
-      v-model="mobileDialogVisible"
-      class="mobile-tip-dialog"
-      :title="$t('home.mobileTipTitle')"
-      width="88%"
-      align-center
-      :close-on-click-modal="true"
-      append-to-body
-    >
-      <div class="mobile-tip-dialog-body">
-        <div class="dialog-icon-wrap">
-          <el-icon><Monitor /></el-icon>
+    <el-alert v-if="error" type="error" :closable="false" show-icon>
+      {{ t('work.failed') }} <el-button text @click="refresh()">{{ t('work.retry') }}</el-button>
+    </el-alert>
+    <section class="metrics" :aria-label="t('work.todo')" :aria-busy="loading">
+      <button
+        v-for="(item, key) in metrics"
+        :key="key"
+        class="metric"
+        :style="{ '--accent': item.color }"
+        :aria-pressed="data.kind === key"
+        @click="load(key)"
+      >
+        <i
+          ><el-icon><component :is="item.icon" /></el-icon
+        ></i>
+        <span
+          >{{ t('work.' + key) }}<strong>{{ data.counts?.[key] ?? '—' }}</strong></span
+        >
+        <el-icon class="chevron"><ArrowRight /></el-icon>
+      </button>
+    </section>
+
+    <div class="grid">
+      <section class="panel tasks">
+        <header>
+          <h2>
+            {{ t('work.todo') }} <span v-if="data.kind">{{ t('work.' + data.kind) }}</span>
+          </h2>
+          <el-pagination
+            v-if="data.counts?.[data.kind] > 5"
+            size="small"
+            layout="prev, pager, next"
+            :pager-count="5"
+            :current-page="data.page"
+            :total="data.counts[data.kind]"
+            :page-size="5"
+            @current-change="load(data.kind, $event)"
+          />
+        </header>
+        <el-skeleton v-if="loading" :rows="4" animated />
+        <div class="blank" v-else-if="!data.items?.length">
+          <el-icon><CircleCheck /></el-icon>{{ t(error ? 'work.failed' : 'work.zero') }}
         </div>
-        <p class="dialog-desc">{{ $t('home.mobileTipDesc') }}</p>
+        <router-link
+          v-for="row in loading ? [] : data.items"
+          :key="row.id"
+          class="line task"
+          :to="taskPath(row)"
+        >
+          <i :style="{ '--accent': metrics[data.kind].color }"
+            ><el-icon><component :is="metrics[data.kind].icon" /></el-icon
+          ></i>
+          <div>
+            <b>{{ row.title }}</b
+            ><small>{{ context(row) }}</small>
+          </div>
+          <span class="priority" :class="row.priority">{{
+            row.priority.startsWith('p') ? row.priority.toUpperCase() : t('work.' + row.priority)
+          }}</span>
+          <el-icon class="chevron"><ArrowRight /></el-icon>
+        </router-link>
+      </section>
+
+      <section class="panel quick">
+        <header>
+          <h2>{{ t('work.shortcuts') }}</h2>
+          <button class="text" @click="customize">{{ t('work.edit') }}</button>
+        </header>
+        <div class="tiles">
+          <router-link v-for="path in prefs.favorites" :key="path" :to="path" :title="pageTitle(path, t)">
+            <i
+              ><el-icon><component :is="icons[path] || groupFor(path)?.icon || 'Star'" /></el-icon
+            ></i>
+            <b>{{ t(labels[path]) }}</b>
+          </router-link>
+        </div>
+        <div v-if="!prefs.favorites.length" class="blank">{{ t('work.noFavorite') }}</div>
+      </section>
+
+      <section class="panel history">
+        <header>
+          <h2>{{ t('work.trend') }}</h2>
+          <small>{{ t('work.week') }}</small>
+        </header>
+        <div class="legend">
+          <span
+            >{{ t('work.total') }} <b>{{ total }}</b></span
+          ><span
+            >{{ t('work.passed') }} <b>{{ passed }}</b></span
+          >
+        </div>
+        <div class="chart" v-if="total">
+          <div
+            v-for="d in days"
+            :key="d.day"
+            :title="
+              d.day + ' · ' + t('work.total') + ' ' + d.total + ' · ' + t('work.passed') + ' ' + d.passed
+            "
+          >
+            <b>{{ d.total }}</b>
+            <div class="columns">
+              <div :style="{ height: (d.total / peak) * 100 + '%' }"></div>
+              <div :style="{ height: (d.passed / peak) * 100 + '%' }"></div>
+            </div>
+            <small>{{ d.day.slice(5).replace('-', '/') }}</small>
+          </div>
+        </div>
+        <div v-else class="blank">
+          <el-icon><DataLine /></el-icon>{{ t(error ? 'work.failed' : 'work.noRuns') }}
+        </div>
+      </section>
+
+      <section class="panel recent">
+        <header>
+          <h2>{{ t('work.recent') }}</h2>
+          <button v-if="prefs.recent.length" class="text" @click="prefs.recent = []">
+            {{ t('work.clear') }}
+          </button>
+        </header>
+        <router-link class="line" v-for="path in prefs.recent.slice(0, 5)" :key="path" :to="path">
+          <el-icon><Clock /></el-icon><b>{{ pageTitle(path, t) }}</b
+          ><el-icon class="chevron"><ArrowRight /></el-icon>
+        </router-link>
+        <div class="blank" v-if="!prefs.recent.length">
+          <el-icon><Clock /></el-icon>{{ t('work.noRecent') }}
+        </div>
+      </section>
+
+      <section class="panel">
+        <header>
+          <h2>{{ t('work.automation') }}</h2>
+          <small>{{ t('work.across') }}</small>
+        </header>
+        <router-link
+          v-for="item in data.failures"
+          :key="item.module + item.id"
+          :to="failurePath(item)"
+          class="line"
+        >
+          <el-icon color="#d34e58"><Warning /></el-icon>
+          <b>{{ t(modules[item.module][0]) }} · {{ t('work.record') }} #{{ item.id }}</b>
+          <small>{{ dayjs(item.created).format('MM-DD HH:mm') }}</small
+          ><el-icon class="chevron"><ArrowRight /></el-icon>
+        </router-link>
+        <div v-if="!data.failures?.length" class="blank">
+          <el-icon><CircleCheck /></el-icon>{{ t(error ? 'work.failed' : 'work.noFailures') }}
+        </div>
+      </section>
+      <section class="panel">
+        <header>
+          <h2>{{ t('work.apps') }}</h2>
+        </header>
+        <div class="apps">
+          <router-link v-for="g in groups" :key="g.title" :to="g.paths[0]"
+            ><el-icon><component :is="g.icon" /></el-icon>{{ t(g.title) }}</router-link
+          >
+        </div>
+      </section>
+    </div>
+
+    <el-dialog v-model="editing" :title="t('work.custom')" width="min(510px,94vw)" append-to-body>
+      <label>{{ t('work.landing') }}</label>
+      <el-select v-model="draft.landing" filterable class="setting">
+        <el-option v-for="path in pages" :key="path" :label="pageTitle(path, t)" :value="path" />
+      </el-select>
+      <el-checkbox v-model="draft.tabs" style="display: flex; margin-bottom: 12px">{{
+        t('work.tabs')
+      }}</el-checkbox>
+      <label>{{ t('work.arrange') }}</label>
+      <el-select v-model="draft.favorites" multiple collapse-tags filterable class="setting">
+        <el-option v-for="path in pages.slice(1)" :key="path" :label="pageTitle(path, t)" :value="path" />
+      </el-select>
+      <div class="order">
+        <div v-for="(path, index) in draft.favorites" :key="path">
+          <span>{{ pageTitle(path, t) }}</span>
+          <el-button link icon="Top" :title="t('work.earlier')" :disabled="!index" @click="move(index, -1)" />
+          <el-button
+            link
+            icon="Bottom"
+            :title="t('work.later')"
+            :disabled="index === draft.favorites.length - 1"
+            @click="move(index, 1)"
+          />
+          <el-button link icon="Close" :title="t('work.unstar')" @click="draft.favorites.splice(index, 1)" />
+        </div>
       </div>
       <template #footer>
-        <el-button type="primary" class="dialog-confirm-btn" @click="mobileDialogVisible = false">
-          {{ $t('home.mobileTipOk') }}
-        </el-button>
+        <el-button @click="editing = false">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" @click="save">{{ t('common.save') }}</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { computed, ref, onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
+import dayjs from 'dayjs'
+import { useAccess } from '@/stores/access'
 import { useUserStore } from '@/stores/user'
-import { useAppStore } from '@/stores/app'
-import { track } from '@/utils/tracker'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { MagicStick, Link, Monitor, DataLine, Cpu, Setting, ChatDotRound, UserFilled, ArrowDown, Cellphone, Tickets, Select, Odometer, Connection, Document } from '@element-plus/icons-vue'
+import { useWorkspace } from '@/stores/workspace'
+import { useProjectPicker } from '@/composables/useProjectPicker'
+import { labels, modules, groups, groupFor, pageTitle } from '@/layout/navigation'
+import api from '@/utils/api'
 
-const router = useRouter()
-const { t } = useI18n()
-const userStore = useUserStore()
-const appStore = useAppStore()
+const { t, locale } = useI18n()
+const user = useUserStore()
+const access = useAccess()
+const ws = useWorkspace()
+const prefs = computed(() => ws.prefs)
+const now = new Date()
+const greeting = now.getHours() < 12 ? 'morning' : now.getHours() < 18 ? 'day' : 'evening'
+const date = computed(() =>
+  now.toLocaleDateString(locale.value, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })
+)
+const metrics = {
+  case: { icon: 'DocumentChecked', color: '#3864e9' },
+  review: { icon: 'ChatLineSquare', color: '#8056d8' },
+  defect: { icon: 'Warning', color: '#dc614c' },
+  verify: { icon: 'RefreshRight', color: '#098979' }
+}
+const icons = {
+  '/ai-generation/testcases/create': 'DocumentAdd',
+  '/defects/create': 'CirclePlus',
+  '/ai-generation/executions': 'VideoPlay',
+  '/ai-generation/requirement-analysis': 'MagicStick'
+}
+const editing = ref(false)
+const draft = ref({})
+const pages = ['/home', ...Object.keys(labels).filter((p) => p !== '/home')]
+function customize() {
+  draft.value = {
+    tabs: prefs.value.tabs,
+    landing: prefs.value.landing,
+    favorites: [...prefs.value.favorites]
+  }
+  editing.value = true
+}
+function move(index, delta) {
+  const list = draft.value.favorites
+  list.splice(index + delta, 0, list.splice(index, 1)[0])
+}
+function save() {
+  Object.assign(prefs.value, draft.value)
+  editing.value = false
+}
 
-// 当前语言
-const currentLanguage = computed(() => appStore.language)
-const isMobile = ref(false)
-const mobileTipDismissed = ref(false)
-const MOBILE_BREAKPOINT = 768
-const MOBILE_TIP_STORAGE_KEY = 'testhub_home_mobile_tip_seen'
-
-const dismissMobileTip = () => {
-  mobileTipDismissed.value = true
+const data = ref({})
+const error = ref(false)
+const loading = ref(false)
+const project = ref(null)
+const projects = computed(() => access.projects.filter((p) => p.module === 'projects'))
+useProjectPicker('projects', project, projects, () => load())
+let controller
+async function load(kind, page = 1) {
+  controller?.abort()
+  controller = new AbortController()
+  const { signal } = controller
+  loading.value = true
+  error.value = false
   try {
-    localStorage.setItem(MOBILE_TIP_STORAGE_KEY, '1')
-  } catch {
-    // ignore quota / private mode
-  }
-}
-
-const mobileDialogVisible = computed({
-  get: () => isMobile.value && !mobileTipDismissed.value,
-  set: (val) => {
-    if (!val) dismissMobileTip()
-  }
-})
-
-const updateMobileTip = () => {
-  isMobile.value = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT}px)`).matches
-}
-
-onMounted(() => {
-  try {
-    if (localStorage.getItem(MOBILE_TIP_STORAGE_KEY) === '1') {
-      mobileTipDismissed.value = true
-    }
-  } catch {
-    // ignore
-  }
-  updateMobileTip()
-  window.addEventListener('resize', updateMobileTip)
-})
-
-onUnmounted(() => {
-  window.removeEventListener('resize', updateMobileTip)
-})
-
-const handleLanguageChange = (lang) => {
-  appStore.setLanguage(lang)
-}
-
-const handleCommand = (command) => {
-  if (command === 'logout') {
-    handleLogout()
-  }
-}
-
-const handleHeaderCommand = (command) => {
-  if (command === 'logout') {
-    handleLogout()
-    return
-  }
-  if (command === 'zh-cn' || command === 'en') {
-    appStore.setLanguage(command)
-  }
-}
-
-const handleLogout = () => {
-  ElMessageBox.confirm(t('home.logoutConfirm'), t('common.tips'), {
-    confirmButtonText: t('common.confirm'),
-    cancelButtonText: t('common.cancel'),
-    type: 'warning'
-  }).then(() => {
-    userStore.logout()
-    router.push('/login')
-    ElMessage.success(t('home.logoutSuccess'))
-  }).catch(() => {})
-}
-
-const handleNavigate = (type) => {
-  const routes = {
-    'ai': '/ai-generation/requirement-analysis',
-    'api': '/api-testing/dashboard',
-    'ui': '/ui-automation/dashboard',
-    'defects': '/defects/dashboard',
-    'app': '/app-automation/dashboard',
-    'ai-intelligent': '/ai-intelligent-mode/testing',
-    'assistant': '/ai-generation/assistant',
-    'config': '/configuration/ai-model',
-    'judge': '/llm-judge/dashboard',
-    'data': '/data-factory',
-    'performance': '/performance-testing/dashboard',
-    'monitor': '/monitor/dashboard',
-    'mcp': '/mcp/console',
-    'docs': '/docs-center'
-  }
-
-  if (routes[type]) {
-    track('module_card_click', {
-      event_type: 'click',
-      module: 'home',
-      page_path: '/home',
-      target_path: routes[type],
-      metadata: {
-        card_type: type
-      }
+    const res = await api.get('/governance/workspace/', {
+      params: { project: project.value, kind, page },
+      signal
     })
-    const routeData = router.resolve({ path: routes[type] })
-    window.open(routeData.href, '_blank')
+    if (!signal.aborted) data.value = res.data
+  } catch {
+    if (!signal.aborted) {
+      error.value = true
+      data.value = {}
+    }
+  } finally {
+    if (!signal.aborted) loading.value = false
   }
+}
+function refresh() {
+  load(data.value.kind, data.value.page)
+}
+watch(
+  () => access.projects,
+  () => {
+    if (project.value && !ws.project('projects', project.value)) project.value = null
+    load()
+  },
+  { immediate: true }
+)
+onBeforeUnmount(() => controller?.abort())
+
+const days = computed(() =>
+  Array.from({ length: 7 }, (_, i) => {
+    const day = dayjs(data.value.first_day).add(i, 'day').format('YYYY-MM-DD')
+    return data.value.trend?.find((d) => d.day === day) || { day, total: 0, passed: 0 }
+  })
+)
+const total = computed(() => days.value.reduce((n, d) => n + d.total, 0))
+const passed = computed(() => days.value.reduce((n, d) => n + d.passed, 0))
+const peak = computed(() => Math.max(1, ...days.value.map((d) => d.total)))
+
+function context(row) {
+  if (data.value.kind !== 'review') return row.context
+  return row.context ? dayjs(row.context).format('YYYY-MM-DD HH:mm') : t('work.noDeadline')
+}
+function taskPath(row) {
+  if (data.value.kind === 'case') return '/ai-generation/executions/' + row.plan + '?case=' + row.id
+  if (data.value.kind === 'review') return '/ai-generation/reviews/' + row.id
+  return '/defects/' + row.id
+}
+function failurePath(row) {
+  if (row.module === 'perf') return '/performance-testing/executions/' + row.id
+  const paths = {
+    api: '/api-testing/reports',
+    ui: '/ui-automation/executions',
+    app: '/app-automation/executions'
+  }
+  return { path: paths[row.module], query: { project: row.project, focus: row.id } }
 }
 </script>
 
-<style scoped lang="scss">
-.home-container {
-  min-height: 100vh;
-  background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: 20px;
+<style scoped>
+.workspace {
+  max-width: 1620px;
+  margin: auto;
+  padding: 27px clamp(18px, 2.4vw, 42px) 38px;
+  color: #1b2b45;
+  --border: #e2e8f2;
 }
-
-.content-wrapper {
-  text-align: center;
-  max-width: 1200px;
-  width: 100%;
-  position: relative;
-}
-
-.header-actions {
-  position: absolute;
-  top: 0;
-  right: 0;
-  padding: 10px;
-}
-
-.header-actions-pc {
+.welcome,
+.panel header,
+.line,
+.metric,
+.actions,
+.legend,
+.order > div {
   display: flex;
   align-items: center;
-  gap: 20px;
-
-  .language-dropdown {
-    .el-dropdown-link {
-      display: flex;
-      align-items: center;
-      cursor: pointer;
-      color: #5e6d82;
-      transition: color 0.3s;
-      outline: none;
-
-      &:focus {
-        outline: none;
-      }
-
-      .language-icon {
-        font-size: 18px;
-        margin-right: 5px;
-        line-height: 1;
-      }
-
-      .language-text {
-        margin: 0 5px;
-        font-size: 14px;
-      }
-
-      &:hover {
-        color: #409eff;
-      }
-    }
-  }
-
-  .el-dropdown-link {
-    display: flex;
-    align-items: center;
-    cursor: pointer;
-    color: #5e6d82;
-    transition: color 0.3s;
-    outline: none;
-
-    &:focus {
-      outline: none;
-    }
-
-    .username {
-      margin: 0 8px;
-      font-size: 14px;
-    }
-
-    &:hover {
-      color: #409eff;
-    }
-  }
 }
-
-.header-actions-mobile {
-  display: none;
+.welcome,
+.panel header {
+  justify-content: space-between;
+  gap: 12px;
 }
-
-.user-menu-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  color: #5e6d82;
-  padding: 6px 10px 6px 6px;
-  background: rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  border-radius: 24px;
-  border: 1px solid rgba(255, 255, 255, 0.8);
-  box-shadow: 0 2px 8px rgba(31, 45, 61, 0.06);
-  transition: color 0.3s, background 0.3s;
-  outline: none;
-
-  &:focus {
-    outline: none;
-  }
-
-  &:hover {
-    color: #409eff;
-    background: rgba(255, 255, 255, 0.85);
-  }
-
-  .avatar-wrap {
-    position: relative;
-    display: inline-flex;
-    flex-shrink: 0;
-  }
-
-  .lang-badge {
-    position: absolute;
-    right: -5px;
-    bottom: -3px;
-    font-size: 11px;
-    line-height: 1;
-    background: #fff;
-    border-radius: 50%;
-    padding: 1px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
-  }
-
-  .trigger-arrow {
-    font-size: 12px;
-    color: #909399;
-  }
+.welcome {
+  margin-bottom: 24px;
+  flex-wrap: wrap;
 }
-
-.dropdown-flag {
+h1,
+h2 {
+  margin: 0;
+  font-weight: 650;
+}
+h1 {
+  font-size: 25px;
+  letter-spacing: -0.4px;
+  overflow-wrap: anywhere;
+}
+h2 {
   font-size: 16px;
-  margin-right: 5px;
 }
-
-.main-title {
-  font-size: 3.5rem;
-  color: #2c3e50;
-  margin-bottom: 1rem;
-  font-weight: 700;
-  letter-spacing: 2px;
+.date,
+small {
+  color: #73829a;
+  font-size: 13px;
 }
-
-.subtitle {
-  font-size: 1.5rem;
-  color: #5e6d82;
-  margin-bottom: 4rem;
+.date {
+  margin-top: 8px;
 }
-
-.cards-container {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-  gap: 30px;
-  padding: 20px;
-}
-
-.nav-card {
-  background: rgba(255, 255, 255, 0.9);
-  border-radius: 16px;
-  padding: 40px 20px;
+.workspace button {
   cursor: pointer;
-  transition: all 0.3s ease;
-  box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05);
+}
+.metrics,
+.grid,
+.tiles,
+.apps {
+  display: grid;
+  gap: 18px;
+}
+.metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-bottom: 20px;
+}
+.metric,
+.panel {
+  border: 1px solid var(--border);
+  background: #fff;
+  border-radius: 13px;
+  box-shadow: 0 2px 5px #20345104;
+}
+.metric {
+  padding: 21px 19px;
+  gap: 16px;
+  color: #586984;
+  font: inherit;
+  text-align: left;
+  transition: border-color 0.15s;
+}
+.metric[aria-pressed='true'],
+.metric:hover {
+  border-color: var(--accent);
+  box-shadow: 0 3px 11px #285bea0c;
+}
+.metric strong {
+  display: block;
+  font: 650 28px/1.16 system-ui;
+  color: #172742;
+  margin-top: 5px;
+}
+.metric .chevron,
+.recent .chevron {
+  margin-left: auto;
+}
+.chevron {
+  color: #99a9c0;
+}
+.metric > i:first-child,
+.tiles i:first-child,
+.task > i:first-child {
+  background: color-mix(in srgb, var(--accent, #4264de) 10%, white);
+  color: var(--accent, #4264de);
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  font-size: 23px;
+  border-radius: 13px;
+  flex: none;
+}
+.grid {
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  align-items: stretch;
+}
+.panel {
+  min-width: 0;
+  padding: 19px 22px;
+  overflow: hidden;
+}
+.panel header {
+  min-height: 32px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+h2 span {
+  font-size: 12px;
+  font-weight: 500;
+  margin-left: 9px;
+  padding: 4px 8px;
+  background: #eff4ff;
+  color: #345fdc;
+  border-radius: 6px;
+}
+.text {
+  font-size: 13px;
+  border: 0;
+  background: transparent;
+  color: #3862dd;
+  padding: 5px;
+}
+.workspace a {
+  text-decoration: none;
+  color: inherit;
+}
+.line {
+  gap: 13px;
+  min-height: 42px;
+  border-top: 1px solid #f0f2f7;
+}
+.line div,
+.line b,
+.tiles b {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.line b,
+.tiles b {
+  font-weight: 500;
+  display: block;
+}
+.line:hover,
+.apps a:hover,
+.tiles a:hover {
+  color: #285ae6;
+  background: #f7f9ff;
+}
+.task {
+  padding: 11px 0;
+}
+.task > i:first-child,
+.tiles i:first-child {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  font-size: 18px;
+}
+.task small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.priority {
+  margin-left: auto;
+  font-size: 12px;
+  border-radius: 5px;
+  padding: 3px 8px;
+  background: #eaf0fb;
+  color: #4661a1;
+  flex: none;
+}
+.high,
+.p1 {
+  color: #ae610e;
+  background: #fff3db;
+}
+.critical,
+.urgent,
+.p0 {
+  background: #ffe9ea;
+  color: #bf353c;
+}
+.blank {
   display: flex;
   flex-direction: column;
   align-items: center;
-
-  &:hover {
-    transform: translateY(-10px);
-    box-shadow: 0 20px 30px rgba(0, 0, 0, 0.1);
-    background: #fff;
-  }
-
-  h3 {
-    font-size: 1.5rem;
-    color: #2c3e50;
-    margin: 20px 0 10px;
-  }
-
-  p {
-    color: #7f8c8d;
-    line-height: 1.5;
-    margin: 0;
-  }
-}
-
-.card-icon {
-  width: 80px;
-  height: 80px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
   justify-content: center;
-  font-size: 40px;
-  margin-bottom: 10px;
-  transition: all 0.3s ease;
-
-  &.ai-icon {
-    background: #e8f4ff;
-    color: #409eff;
-  }
-
-  &.api-icon {
-    background: #f0f9eb;
-    color: #67c23a;
-  }
-
-  &.ui-icon {
-    background: #fdf6ec;
-    color: #e6a23c;
-  }
-
-  &.data-icon {
-    background: #e8f4ff;
-    color: #409eff;
-  }
-
-  &.defects-icon {
-    background: #fef0f0;
-    color: #f56c6c;
-  }
-
-  &.app-icon {
-    background: #f9f0ff;
-    color: #722ed1;
-  }
-
-  &.ai-intelligent-icon {
-    background: #f0f5ff;
-    color: #2f54eb;
-  }
-
-  &.config-icon {
-    background: #e6fffb;
-    color: #13c2c2;
-  }
-
-  &.judge-icon {
-    background: #f0f5ff;
-    color: #1d39c4;
-  }
-
-  &.assistant-icon {
-    background: #fff7e6;
-    color: #fa8c16;
-  }
-
-  &.monitor-icon {
-    background: #fff1f0;
-    color: #f5222d;
-  }
-
-  &.mcp-icon {
-    background: #fff0f6;
-    color: #eb2f96;
-  }
-
-  &.docs-icon {
-    background: #f0f5ff;
-    color: #2f54eb;
-  }
-
-  &.perf-icon {
-    background: #e6fffb;
-    color: #13c2c2;
-  }
+  gap: 12px;
+  min-height: 132px;
+  color: #7e8ca4;
+  font-size: 13px;
+  text-align: center;
 }
-
-.nav-card:hover .card-icon {
-  transform: scale(1.1);
+.blank .el-icon {
+  font-size: 32px;
+  color: #9daeca;
 }
-
-@media screen and (max-width: 1920px) {
-  .main-title {
-    font-size: 3.2rem;
-  }
-
-  .subtitle {
-    font-size: 1.4rem;
-  }
-
-  .cards-container {
-    gap: 28px;
-    padding: 18px;
-  }
+.tiles {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  max-height: 330px;
+  overflow: auto;
 }
-
-@media screen and (max-width: 1600px) {
-  .main-title {
-    font-size: 3rem;
+.tiles a,
+.apps a {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  font-size: 13px;
+}
+.tiles a {
+  padding: 12px 9px;
+  border: 1px solid #e8edf6;
+  border-radius: 9px;
+}
+.tiles a:nth-child(3n + 2) {
+  --accent: #cc6249;
+}
+.tiles a:nth-child(3n) {
+  --accent: #8056d8;
+}
+.apps {
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+.apps a {
+  padding: 4px;
+}
+.apps .el-icon,
+.recent .line > .el-icon:first-child {
+  color: #647fa8;
+}
+.legend {
+  gap: 20px;
+  color: #6e7c96;
+  font-size: 13px;
+}
+.legend span:before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: #5078ed;
+  margin-right: 6px;
+}
+.legend span + span:before {
+  background: #29b59b;
+}
+.chart {
+  display: flex;
+  gap: 4px;
+  justify-content: space-around;
+  text-align: center;
+  margin-top: 16px;
+  font-size: 12px;
+}
+.columns {
+  height: 100px;
+  display: flex;
+  gap: 3px;
+  align-items: end;
+  margin: 6px 0;
+  border-bottom: 1px solid var(--border);
+  justify-content: center;
+}
+.columns div {
+  width: clamp(7px, 1vw, 16px);
+  border-radius: 3px 3px 0 0;
+  background: #5078ed;
+}
+.columns div + div {
+  background: #29b59b;
+}
+.setting {
+  display: block;
+  margin: 8px 0 18px;
+}
+.order {
+  max-height: 38vh;
+  overflow: auto;
+}
+.order > div {
+  padding: 8px;
+  gap: 7px;
+  border-bottom: 1px solid #edf0f7;
+}
+.order span {
+  margin-right: auto;
+}
+@media (max-width: 1200px) {
+  .metric {
+    padding: 15px 12px;
+    gap: 10px;
   }
-
-  .subtitle {
-    font-size: 1.3rem;
+  .grid {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
   }
-
-  .cards-container {
-    gap: 26px;
+  .tiles a {
+    flex-direction: column;
+  }
+  .tiles b {
+    max-width: 100%;
+  }
+  .panel {
     padding: 16px;
-    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
   }
-
-  .nav-card {
-    padding: 35px 18px;
-  }
-}
-
-@media screen and (max-width: 1440px) {
-  .main-title {
-    font-size: 2.8rem;
-  }
-
-  .subtitle {
-    font-size: 1.2rem;
-  }
-
-  .cards-container {
-    gap: 24px;
-    padding: 14px;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  }
-
-  .nav-card {
-    padding: 30px 16px;
-
-    h3 {
-      font-size: 1.4rem;
-    }
-  }
-
-  .card-icon {
-    width: 70px;
-    height: 70px;
-    font-size: 35px;
-  }
-}
-
-@media screen and (max-width: 1366px) {
-  .main-title {
-    font-size: 2.6rem;
-  }
-
-  .subtitle {
-    font-size: 1.1rem;
-  }
-
-  .cards-container {
-    gap: 22px;
-    padding: 12px;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  }
-
-  .nav-card {
-    padding: 28px 14px;
-
-    h3 {
-      font-size: 1.3rem;
-    }
-  }
-
-  .card-icon {
-    width: 65px;
-    height: 65px;
-    font-size: 32px;
-  }
-}
-
-@media screen and (max-width: 1280px) {
-  .main-title {
-    font-size: 2.4rem;
-  }
-
-  .subtitle {
-    font-size: 1rem;
-  }
-
-  .cards-container {
-    gap: 20px;
-    padding: 12px;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  }
-
-  .nav-card {
-    padding: 25px 12px;
-
-    h3 {
-      font-size: 1.2rem;
-    }
-  }
-
-  .card-icon {
-    width: 60px;
-    height: 60px;
-    font-size: 30px;
-  }
-}
-
-@media screen and (max-width: 1024px) {
-  .home-container {
-    padding: 15px;
-  }
-
-  .main-title {
-    font-size: 2.2rem;
-  }
-
-  .subtitle {
-    font-size: 1rem;
-    margin-bottom: 3rem;
-  }
-
-  .cards-container {
-    gap: 18px;
-    padding: 10px;
-    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-  }
-
-  .nav-card {
-    padding: 20px 10px;
-
-    h3 {
-      font-size: 1.1rem;
-    }
-
-    p {
-      font-size: 0.9rem;
-    }
-  }
-
-  .card-icon {
-    width: 55px;
-    height: 55px;
-    font-size: 28px;
-  }
-
-  .header-actions {
-    padding: 8px;
-  }
-}
-
-/* 移动端：≤768px 专用样式 */
-@media screen and (max-width: 768px) {
-  .home-container {
-    position: relative;
-    overflow: hidden;
-    padding: 14px 14px 24px;
-    padding-top: max(14px, env(safe-area-inset-top));
-    background: linear-gradient(165deg, #eef2f7 0%, #e2eaf2 42%, #d5dfea 100%);
-
-    &::before,
-    &::after {
-      content: '';
-      position: absolute;
-      border-radius: 50%;
-      pointer-events: none;
-      z-index: 0;
-    }
-
-    &::before {
-      width: 260px;
-      height: 260px;
-      top: -70px;
-      right: -50px;
-      background: radial-gradient(circle, rgba(64, 158, 255, 0.14) 0%, transparent 68%);
-    }
-
-    &::after {
-      width: 220px;
-      height: 220px;
-      bottom: 8%;
-      left: -70px;
-      background: radial-gradient(circle, rgba(99, 126, 234, 0.1) 0%, transparent 70%);
-    }
-  }
-
-  .content-wrapper {
-    position: relative;
-    z-index: 1;
-  }
-
-  .header-actions {
-    position: static;
-    margin-bottom: 12px;
-    padding: 0;
-  }
-
-  .header-actions-pc {
-    display: none;
-  }
-
-  .header-actions-mobile {
-    display: flex;
-    justify-content: flex-end;
-  }
-
-  .main-title {
-    font-size: 1.75rem;
-    letter-spacing: 0.5px;
-    color: #1f2d3d;
-    margin-bottom: 8px;
-  }
-
-  .subtitle {
-    font-size: 0.9375rem;
-    color: #7a8494;
-    margin: 0 auto 24px;
-    max-width: 280px;
-    line-height: 1.5;
-  }
-
-  .cards-container {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 14px;
-  }
-
-  .nav-card {
-    min-height: 148px;
-    padding: 18px 12px 16px;
-    border-radius: 14px;
-    background: rgba(255, 255, 255, 0.88);
-    border: 1px solid rgba(255, 255, 255, 0.95);
-    box-shadow:
-      0 4px 14px rgba(31, 45, 61, 0.07),
-      0 1px 3px rgba(31, 45, 61, 0.04);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
-
-    &:hover {
-      transform: none;
-      box-shadow:
-        0 6px 18px rgba(31, 45, 61, 0.1),
-        0 2px 4px rgba(31, 45, 61, 0.05);
-    }
-
-    &:active {
-      transform: scale(0.98);
-      background: rgba(255, 255, 255, 0.96);
-    }
-
-    h3 {
-      font-size: 15px;
-      margin: 12px 0 6px;
-      color: #1f2d3d;
-      line-height: 1.35;
-    }
-
-    p {
-      font-size: 12px;
-      line-height: 1.45;
-      color: #8a939d;
-      display: -webkit-box;
-      -webkit-line-clamp: 3;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
-    }
-  }
-
-  .card-icon {
-    width: 48px;
-    height: 48px;
-    font-size: 24px;
-    border-radius: 14px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-  }
-
-  .nav-card:hover .card-icon {
-    transform: none;
-  }
-}
-
-@media screen and (max-width: 480px) {
-  .home-container {
-    padding: 12px 12px 20px;
-    padding-top: max(12px, env(safe-area-inset-top));
-  }
-
-  .header-actions {
-    margin-bottom: 16px;
-  }
-
-  .header-actions-mobile .user-menu-trigger {
-    padding: 5px 8px 5px 5px;
-    gap: 4px;
-  }
-
-  .main-title {
-    font-size: 1.5rem;
-  }
-
-  .subtitle {
-    font-size: 0.875rem;
-    margin-bottom: 20px;
-  }
-
-  .cards-container {
+  .metrics,
+  .grid {
     gap: 12px;
   }
-
-  .nav-card {
-    min-height: 140px;
-    padding: 16px 10px 14px;
-    border-radius: 12px;
-
-    h3 {
-      font-size: 14px;
-      margin: 10px 0 5px;
-    }
-
-    p {
-      font-size: 11px;
-      -webkit-line-clamp: 3;
-    }
+}
+@media (max-width: 1020px) {
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-
-  .card-icon {
-    width: 44px;
-    height: 44px;
+}
+@media (max-width: 760px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace {
+    padding: 16px 12px;
+  }
+  .metric .chevron {
+    display: none;
+  }
+  .metric strong {
     font-size: 22px;
-    border-radius: 12px;
   }
-}
-</style>
-
-<style lang="scss">
-.mobile-tip-dialog.el-dialog {
-  max-width: 340px;
-  border-radius: 16px;
-  overflow: hidden;
-
-  .el-dialog__header {
-    padding: 20px 20px 8px;
-    margin-right: 0;
-    text-align: center;
-
-    .el-dialog__title {
-      font-size: 17px;
-      font-weight: 600;
-      color: #303133;
-      line-height: 1.4;
-    }
-
-    .el-dialog__headerbtn {
-      top: 14px;
-      right: 14px;
-    }
+  .metric > i:first-child {
+    width: 32px;
+    height: 32px;
+    font-size: 18px;
+    border-radius: 8px;
   }
-
-  .el-dialog__body {
-    padding: 4px 24px 8px;
+  .metric {
+    font-size: 12px;
   }
-
-  .el-dialog__footer {
-    padding: 8px 20px 20px;
-
-    .dialog-confirm-btn {
-      width: 100%;
-      height: 40px;
-      border-radius: 20px;
-      font-size: 15px;
-    }
+  .tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-}
-
-.mobile-tip-dialog-body {
-  text-align: center;
-
-  .dialog-icon-wrap {
-    width: 56px;
-    height: 56px;
-    margin: 0 auto 14px;
-    border-radius: 14px;
-    background: linear-gradient(145deg, #ecf5ff 0%, #d9ecff 100%);
-    color: #409eff;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 28px;
+  .welcome {
+    margin-bottom: 16px;
   }
-
-  .dialog-desc {
-    margin: 0;
-    font-size: 14px;
-    color: #606266;
-    line-height: 1.6;
+  h1 {
+    font-size: 20px;
+  }
+  .panel {
+    padding: 14px;
+  }
+  .chart small {
+    font-size: 11px;
   }
 }
 </style>

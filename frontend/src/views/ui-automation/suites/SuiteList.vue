@@ -258,6 +258,7 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
 import { useAccess } from '@/stores/access'
 const access = useAccess()
 import { ref, reactive, computed, onMounted } from 'vue'
@@ -267,7 +268,7 @@ import {
   ArrowRight, Top, Bottom
 } from '@element-plus/icons-vue'
 import {
-  getUiProjects,
+  getUiProjectOptions,
   getTestSuites,
   createTestSuite,
   updateTestSuite,
@@ -341,7 +342,7 @@ const filteredAvailableTestCases = computed(() => {
 // 加载项目列表
 const loadProjects = async () => {
   try {
-    const response = await getUiProjects({ page_size: 100 })
+    const response = await getUiProjectOptions()
     projects.value = response.data.results || response.data
   } catch (error) {
     console.error('获取项目列表失败:', error)
@@ -745,7 +746,7 @@ const originalShowCreateDialog = showCreateDialog
 onMounted(async () => {
   await loadProjects()
   if (projects.value.length > 0) {
-    projectId.value = projects.value[0].id
+    projectId.value = projects.value.find(p => p.id === projectId.value)?.id ?? projects.value[0].id
     await loadSuites()
   }
 })
@@ -763,6 +764,8 @@ const handleNewSuite = async () => {
   await loadAvailableTestCases()
   showCreateDialog.value = true
 }
+
+useProjectPicker('ui', projectId, projects, onProjectChange, true)
 </script>
 
 <style scoped lang="scss">

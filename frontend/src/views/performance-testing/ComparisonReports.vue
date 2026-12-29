@@ -107,13 +107,14 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { marked } from 'marked'
 import {
-  getPerfProjects,
+  getPerfProjectOptions,
   getPerfComparisonReports,
   getPerfComparisonReport,
   deletePerfComparisonReport
@@ -172,7 +173,7 @@ function renderMarkdown(text) {
 
 async function loadProjects() {
   try {
-    const res = await getPerfProjects({ page_size: 200 })
+    const res = await getPerfProjectOptions()
     projects.value = res.data.results || res.data || []
   } catch (e) {
     projects.value = []
@@ -229,6 +230,8 @@ onMounted(() => {
   loadProjects()
   loadReports()
 })
+
+useProjectPicker('perf', filterProject, projects, loadReports)
 </script>
 
 <style lang="scss" scoped>

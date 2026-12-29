@@ -143,11 +143,13 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
+import { toRef as projectRef } from 'vue'
 import { ref, reactive, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { Collection, Document, CircleCheck, Warning, Download } from '@element-plus/icons-vue'
-import * as echarts from 'echarts'
+import * as echarts from '@/utils/charts'
 import api from '@/utils/api'
 
 const { t } = useI18n()
@@ -179,7 +181,7 @@ const workloadChartRef = ref(null)
 // Fetch projects
 const fetchProjects = async () => {
   try {
-    const response = await api.get('/projects/')
+    const response = await api.get('/projects/list/')
     projects.value = response.data.results || []
   } catch (error) {
     console.error(t('report.fetchProjectsFailed'), error)
@@ -381,6 +383,8 @@ onUnmounted(() => {
   aiEfficiencyChart?.dispose()
   workloadChart?.dispose()
 })
+
+useProjectPicker('projects', projectRef(filters, 'project'), projects, handleFilterChange)
 </script>
 
 <style scoped>

@@ -9,7 +9,7 @@ from django.shortcuts import get_object_or_404
 from django.http import HttpResponse
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters
-from django.db import models
+from django.db import InterfaceError, OperationalError, connection, models
 from django.utils import timezone
 import logging
 import json
@@ -21,7 +21,6 @@ from .models import (
     UiProject, LocatorStrategy, Element, TestScript, TestSuite,
     TestSuiteScript, TestExecution, Screenshot,
     ElementGroup, PageObject, PageObjectElement, ScriptStep, ScriptElementUsage,
-    TestCase, TestCaseStep, TestCaseExecution, OperationRecord,
     TestCase, TestCaseStep, TestCaseExecution, OperationRecord,
     UiScheduledTask, UiNotificationLog, UiTaskNotificationSetting,
     AICase, AIExecutionRecord
@@ -48,6 +47,23 @@ from .operation_logger import log_operation
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
+
+
+def save_ai_record(record, update_fields=None, max_retries=3):
+    """Long-running AI tasks may outlive their database connection."""
+    for attempt in range(1, max_retries + 1):
+        try:
+            record.save(update_fields=update_fields)
+            return True
+        except (InterfaceError, OperationalError) as exc:
+            state = getattr(exc.__cause__, 'sqlstate', None)
+            disconnected = not state or state.startswith('08') or state in ('57P01', '57P02', '57P03')
+            if (connection.vendor != 'postgresql' or connection.in_atomic_block
+                    or not disconnected or attempt == max_retries):
+                raise
+            logger.warning('数据库连接中断，准备重试 (%s/%s)', attempt, max_retries)
+            connection.close()
+            time.sleep(0.5)
 
 
 def extract_step_info(s, step_index):
@@ -879,7 +895,7 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     search_fields = ['name', 'description']
     ordering_fields = ['created_at', 'updated_at', 'name', 'priority', 'status']
     ordering = ['-created_at']
-    filterset_fields = ['project', 'status', 'priority', 'created_by']
+    filterset_fields = ['id', 'project', 'status', 'priority', 'created_by']
 
     def base_queryset(self):
         # 只显示用户有权限访问的项目的测试用例
@@ -1581,12 +1597,7 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                         engine.stop()
                         execution_logs.append("✓ 浏览器已关闭")
 
-                # 在独立线程中运行Selenium测试
-                import threading
-                test_thread = threading.Thread(target=run_test_selenium)
-                test_thread.start()
-                test_thread.join()
-
+                runner = run_test_selenium
             else:
                 # Playwright异步执行
                 def run_test_in_thread():
@@ -1799,11 +1810,29 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                     finally:
                         loop.close()
 
-                # 在独立线程中运行Playwright测试
-                import threading
-                test_thread = threading.Thread(target=run_test_in_thread)
-                test_thread.start()
-                test_thread.join()  # 等待测试完成
+                runner = run_test_in_thread
+
+            # Keep ORM writes in the request thread. Store only step numbers while the engine runs.
+            import threading
+
+            def run_engine():
+                try:
+                    runner()
+                except Exception as exc:
+                    execution_result.update(status='failed', error_message=str(exc))
+                    logger.exception("UI execution %s failed", execution.pk)
+
+            test_thread = threading.Thread(target=run_engine)
+            test_thread.start()
+            published = -1
+            while test_thread.is_alive():
+                test_thread.join(timeout=2)
+                done = len(step_results)
+                if test_thread.is_alive() and done != published:
+                    TestCaseExecution.objects.filter(pk=execution.pk, status='running').update(
+                        execution_logs=f'{done}/{len(steps_data)}'
+                    )
+                    published = done
 
             # 计算总执行时间
             total_time = round(time.time() - start_time, 2)
@@ -1915,7 +1944,7 @@ class TestCaseExecutionViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     search_fields = ['test_case__name', 'error_message']
     ordering_fields = ['created_at', 'started_at', 'finished_at', 'status']
     ordering = ['-created_at']
-    filterset_fields = ['project', 'test_suite', 'test_case', 'status', 'execution_source']
+    filterset_fields = ['id', 'project', 'test_suite', 'test_case', 'status', 'execution_source']
     pagination_class = StandardPagination
 
     def base_queryset(self):
@@ -3050,7 +3079,6 @@ class AICaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
         import threading
         import os
         from asgiref.sync import sync_to_async
-        from django.db import connection, DatabaseError
         from .ai_agent import run_full_process_sync
 
         def run_task():
@@ -3066,35 +3094,6 @@ class AICaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
             # 设置环境变量，允许在后台线程中使用同步 ORM
             os.environ['DJANGO_ALLOW_ASYNC_UNSAFE'] = 'true'
 
-            def safe_save(record, update_fields=None, max_retries=3):
-                """安全的保存方法，带有重试机制"""
-                for attempt in range(max_retries):
-                    try:
-                        record.save(update_fields=update_fields)
-                        return True
-                    except (DatabaseError, Exception) as e:
-                        error_str = str(e)
-                        # 检查是否是MySQL连接错误
-                        if '2006' in error_str or 'MySQL server has gone away' in error_str or '0' == error_str:
-                            if attempt < max_retries - 1:
-                                logger.warning(f"数据库连接失败 (尝试 {attempt + 1}/{max_retries}): {e}")
-                                # 关闭旧连接并重试
-                                try:
-                                    connection.close()
-                                except:
-                                    pass
-                                import time
-                                time.sleep(0.5)  # 等待一下再重试
-                                continue
-                            else:
-                                logger.error(f"数据库保存失败，已达最大重试次数: {e}")
-                                raise
-                        else:
-                            # 其他错误直接抛出
-                            logger.error(f"数据库保存失败: {e}")
-                            raise
-                return False
-
             try:
                 def should_stop():
                     return STOP_SIGNALS.get(execution_record.id, False)
@@ -3102,7 +3101,7 @@ class AICaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                 async def on_analysis_complete(planned_tasks):
                     execution_record.planned_tasks = planned_tasks
                     execution_record.logs += "任务分析完成，开始执行...\n"
-                    await sync_to_async(safe_save)(execution_record, update_fields=['planned_tasks', 'logs'])
+                    await sync_to_async(save_ai_record)(execution_record, update_fields=['planned_tasks', 'logs'])
 
                 async def on_step_update(step_info):
                     try:
@@ -3111,7 +3110,7 @@ class AICaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                             content = step_info.get('content')
                             if content:
                                 execution_record.logs += content
-                                await sync_to_async(safe_save)(execution_record, update_fields=['logs'])
+                                await sync_to_async(save_ai_record)(execution_record, update_fields=['logs'])
                             return
 
                         # 处理任务状态
@@ -3137,7 +3136,7 @@ class AICaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                                 update_fields = ['planned_tasks']
                                 if str(status).strip().lower() == 'completed' and 'backfilled_ids' in locals() and backfilled_ids:
                                     update_fields.append('logs')
-                                await sync_to_async(safe_save)(execution_record, update_fields=update_fields)
+                                await sync_to_async(save_ai_record)(execution_record, update_fields=update_fields)
                     except Exception as e:
                         logger.error(f"更新步骤状态失败: {e}")
 
@@ -3206,7 +3205,7 @@ class AICaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                 # 处理GIF录制文件
                 self._process_gif_recording(execution_record, history)
 
-                safe_save(execution_record)
+                save_ai_record(execution_record)
 
             except Exception as e:
                 error_message = str(e)
@@ -3225,7 +3224,7 @@ class AICaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                     summarize_planned_tasks(execution_record.planned_tasks)
                 )
                 try:
-                    safe_save(execution_record)
+                    save_ai_record(execution_record)
                 except:
                     # 如果保存失败，至少尝试保存基本信息
                     logger.error(f"保存失败状态时出错: {e}")
@@ -3560,7 +3559,6 @@ class AIExecutionRecordViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
         import threading
         import os
         from asgiref.sync import sync_to_async
-        from django.db import connection, DatabaseError
         from .ai_agent import run_full_process_sync
 
         def run_task():
@@ -3575,35 +3573,6 @@ class AIExecutionRecordViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
 
             # 设置环境变量，允许在后台线程中使用同步 ORM
             os.environ['DJANGO_ALLOW_ASYNC_UNSAFE'] = 'true'
-
-            def safe_save(record, update_fields=None, max_retries=3):
-                """安全的保存方法，带有重试机制"""
-                for attempt in range(max_retries):
-                    try:
-                        record.save(update_fields=update_fields)
-                        return True
-                    except (DatabaseError, Exception) as e:
-                        error_str = str(e)
-                        # 检查是否是MySQL连接错误
-                        if '2006' in error_str or 'MySQL server has gone away' in error_str or '0' == error_str:
-                            if attempt < max_retries - 1:
-                                logger.warning(f"数据库连接失败 (尝试 {attempt + 1}/{max_retries}): {e}")
-                                # 关闭旧连接并重试
-                                try:
-                                    connection.close()
-                                except:
-                                    pass
-                                import time
-                                time.sleep(0.5)  # 等待一下再重试
-                                continue
-                            else:
-                                logger.error(f"数据库保存失败，已达最大重试次数: {e}")
-                                raise
-                        else:
-                            # 其他错误直接抛出
-                            logger.error(f"数据库保存失败: {e}")
-                            raise
-                return False
 
             try:
                 # 定义异步安全的 should_stop
@@ -3625,7 +3594,7 @@ class AIExecutionRecordViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                 async def on_analysis_complete(planned_tasks):
                     execution_record.planned_tasks = planned_tasks
                     execution_record.logs += "任务分析完成，开始执行...\n"
-                    await sync_to_async(safe_save)(execution_record, update_fields=['planned_tasks', 'logs'])
+                    await sync_to_async(save_ai_record)(execution_record, update_fields=['planned_tasks', 'logs'])
 
                 async def on_step_update(step_info):
                     try:
@@ -3635,7 +3604,7 @@ class AIExecutionRecordViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                             if content:
                                 execution_record.logs += content
                                 # 立即保存到数据库，确保前端轮询能看到最新日志
-                                await sync_to_async(safe_save)(execution_record, update_fields=['logs'])
+                                await sync_to_async(save_ai_record)(execution_record, update_fields=['logs'])
                             return
 
                         # 处理任务状态
@@ -3674,7 +3643,7 @@ class AIExecutionRecordViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                                 update_fields = ['planned_tasks']
                                 if 'backfilled_ids' in locals() and backfilled_ids:
                                     update_fields.append('logs')
-                                await sync_to_async(safe_save)(execution_record, update_fields=update_fields)
+                                await sync_to_async(save_ai_record)(execution_record, update_fields=update_fields)
                             else:
                                 logger.warning(
                                     f"DEBUG: Task ID {task_id} not found in planned_tasks: {execution_record.planned_tasks}")
@@ -3748,7 +3717,7 @@ class AIExecutionRecordViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                 # 处理GIF录制文件
                 self._process_gif_recording(execution_record, history)
 
-                safe_save(execution_record)
+                save_ai_record(execution_record)
 
             except Exception as e:
                 error_message = str(e)
@@ -3767,7 +3736,7 @@ class AIExecutionRecordViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                     summarize_planned_tasks(execution_record.planned_tasks)
                 )
                 try:
-                    safe_save(execution_record)
+                    save_ai_record(execution_record)
                 except:
                     # 如果保存失败，至少尝试保存基本信息
                     logger.error(f"保存失败状态时出错: {e}")

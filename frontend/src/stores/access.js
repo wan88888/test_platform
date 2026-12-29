@@ -6,6 +6,7 @@ import api from '@/utils/api'
 export const useAccess = defineStore('access', () => {
   const user = useUserStore()
   const projects = ref([])
+  const ready = ref(false)
   const systemAdmin = ref(false)
   const grants = computed(() => new Map(projects.value.map(p => [p.module + '/' + p.id, p.permissions])))
   let generation = 0
@@ -22,12 +23,15 @@ export const useAccess = defineStore('access', () => {
       if (version !== generation) return
       projects.value = []
       systemAdmin.value = false
+    } finally {
+      if (version === generation) ready.value = true
     }
   }
 
   watch(() => user.user?.id, () => {
     projects.value = []
     systemAdmin.value = false
+    ready.value = false
     refresh()
   }, { immediate: true })
 
@@ -40,5 +44,5 @@ export const useAccess = defineStore('access', () => {
     return systemAdmin.value || !!grants.value.get(module + '/' + id)?.includes(permission)
   }
 
-  return { projects, systemAdmin, refresh, can }
+  return { ready, projects, systemAdmin, refresh, can }
 })

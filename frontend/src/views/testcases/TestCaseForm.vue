@@ -5,7 +5,7 @@
     </div>
 
     <div class="card-container">
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
+      <el-form ref="formRef" :model="form" :rules="rules" label-width="100px" scroll-to-error :disabled="submitting">
         <el-form-item :label="$t('testcase.caseTitle')" prop="title">
           <el-input v-model="form.title" :placeholder="$t('testcase.caseTitlePlaceholder')" />
         </el-form-item>
@@ -125,23 +125,29 @@
 </template>
 
 <script setup>
+import { useWorkspace } from '@/stores/workspace'
+import { useAccess } from '@/stores/access'
+import { useFormDraft } from '@/composables/useFormDraft'
 import { ref, reactive, onMounted, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import api from '@/utils/api'
 
 const { t } = useI18n()
 const router = useRouter()
+const route = useRoute()
 const formRef = ref()
 const submitting = ref(false)
 const projects = ref([])
 const projectVersions = ref([])
 
+const access = useAccess()
+const project = useWorkspace().project('projects', route.query.project)
 const form = reactive({
   title: '',
   description: '',
-  project_id: null,
+  project_id: project && access.can('projects', project) ? project : null,
   priority: 'medium',
   test_type: 'functional',
   preconditions: '',
@@ -150,7 +156,10 @@ const form = reactive({
   version_ids: []
 })
 
+const { startDraft, finishDraft } = useFormDraft(form)
+
 const rules = {
+  project_id: [{ required: true, message: computed(() => t('testcase.selectProject')), trigger: 'change' }],
   title: [
     { required: true, message: computed(() => t('testcase.titleRequired')), trigger: 'blur' },
     { min: 5, max: 500, message: computed(() => t('testcase.titleLength')), trigger: 'blur' }
@@ -172,16 +181,20 @@ const fetchProjects = async () => {
   }
 }
 
+let versionRequest = 0
 const fetchProjectVersions = async (projectId) => {
+  const request = ++versionRequest
+  projectVersions.value = []
   if (!projectId) {
-    projectVersions.value = []
     return
   }
 
   try {
     const response = await api.get(`/versions/projects/${projectId}/versions/`)
+    if (request !== versionRequest) return
     projectVersions.value = response.data || []
   } catch (error) {
+    if (request !== versionRequest) return
     console.error(t('testcase.fetchVersionsFailed'), error)
     ElMessage.error(t('testcase.fetchVersionsFailed'))
     projectVersions.value = []
@@ -205,8 +218,9 @@ const handleSubmit = async () => {
       submitting.value = true
       try {
         await api.post('/testcases/', form)
+        finishDraft()
         ElMessage.success(t('testcase.createSuccess'))
-        router.push('/ai-generation/testcases')
+        router.replace({ path: '/ai-generation/testcases', query: route.query })
       } catch (error) {
         ElMessage.error(t('testcase.createFailed'))
         console.error('Submit error:', error)
@@ -217,7 +231,9 @@ const handleSubmit = async () => {
   })
 }
 
-onMounted(() => {
+onMounted(async () => {
   fetchProjects()
+  await startDraft()
+  if (form.project_id) await fetchProjectVersions(form.project_id)
 })
 </script>

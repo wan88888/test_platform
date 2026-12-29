@@ -1,5 +1,6 @@
 <template>
   <div class="data-factory-container">
+    <WorkspaceSearch />
     <el-card class="header-card">
       <div class="header-content">
         <h1 class="page-title" @click="goToHome">
@@ -993,10 +994,11 @@
 </template>
 
 <script setup>
+import WorkspaceSearch from '@/components/WorkspaceSearch.vue'
 import { ref, watch, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElMessage, ElMessageBox, ElEmpty } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   DataLine, Menu, Grid, Clock, Operation, ArrowRight,
   Document, List, Lock, User, MagicStick, VideoPlay, ChatDotSquare, Picture, Connection,

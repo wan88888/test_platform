@@ -1,15 +1,28 @@
 """
 测试专用 Django Settings
-使用 SQLite 作为测试数据库，避免依赖外部 MySQL 服务
+使用 SQLite 作为测试数据库，避免依赖外部 PostgreSQL 服务
 """
-from backend.settings import *  # noqa: F401,F403
+import os
+import tempfile
+from pathlib import Path
 
-DATABASES = {
-    'default': {
+from backend.settings import *  # noqa: F401,F403
+from backend.settings import BASE_DIR
+
+if os.environ.get('TESTHUB_TEST_POSTGRES') == '1':
+    # 只读 libpq 的 PG* 连接参数。使用独立库名，避免 pytest 重建已有测试库。
+    from uuid import uuid4
+    DATABASES = {'default': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': f'testhub_ci_{uuid4().hex}',
+    }}
+else:
+    DATABASES = {'default': {
         'ENGINE': 'django.db.backends.sqlite3',
         'NAME': BASE_DIR / 'test_db.sqlite3',
-    }
-}
+    }}
+    # SQLite 无法写入字段和表注释。只忽略这两项后端能力提示。
+    SILENCED_SYSTEM_CHECKS = ['fields.W163', 'models.W046']
 
 # 测试时禁用密码验证器，简化用户创建
 AUTH_PASSWORD_VALIDATORS = []
@@ -34,7 +47,6 @@ CACHES = {
 }
 
 # Isolate every test process from developer and production archives.
-import tempfile
 _test_archive = tempfile.TemporaryDirectory()
 AUDIT_STORE_LOCAL = Path(_test_archive.name) / 'ledger'
 AUDIT_STORE_TOKEN = AUDIT_STORE_URL = ''

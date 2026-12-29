@@ -82,13 +82,14 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
 import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import * as echarts from 'echarts'
+import * as echarts from '@/utils/charts'
 import { Odometer, Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { getPerfProjects, getPerfDashboard, getPerfRequestStats } from '@/api/performance-testing'
+import { getPerfProjectOptions, getPerfDashboard, getPerfRequestStats } from '@/api/performance-testing'
 import { statusTagType, slaTagType } from './shared'
 
 const { t } = useI18n()
@@ -129,7 +130,7 @@ function fmt(v) {
 
 async function loadProjects() {
   try {
-    const res = await getPerfProjects({ page_size: 200 })
+    const res = await getPerfProjectOptions()
     projects.value = res.data.results || res.data || []
   } catch (e) { /* ignore */ }
 }
@@ -228,6 +229,8 @@ function disposeAll() {
 async function loadAll() { await loadDashboard() }
 onMounted(() => { loadProjects(); loadDashboard(); window.addEventListener('resize', resize) })
 onUnmounted(() => { window.removeEventListener('resize', resize); disposeAll() })
+
+useProjectPicker('perf', projectId, projects, loadAll)
 </script>
 
 <style lang="scss" scoped>

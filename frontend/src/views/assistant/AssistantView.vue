@@ -1,5 +1,6 @@
 <template>
   <div class="assistant-layout">
+    <WorkspaceSearch />
     <!-- 左侧侧边栏 -->
     <div class="sidebar">
       <div class="new-chat-btn-wrapper">
@@ -149,6 +150,7 @@
 </template>
 
 <script setup>
+import WorkspaceSearch from '@/components/WorkspaceSearch.vue'
 import { ref, computed, onMounted, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'

@@ -1,10 +1,13 @@
 <template>
   <div class="execution-list">
+    <el-tag v-if="recordId" closable @close="$router.replace({ path: $route.path })">
+      {{ $t('work.record') }} #{{ recordId }}
+    </el-tag>
     <!-- 工具栏 -->
     <el-card class="toolbar" shadow="never">
       <el-row :gutter="20">
         <el-col :span="4">
-          <el-select v-model="projectFilter" :placeholder="$t('appAutomation.execution.allProjects')" clearable filterable @change="loadExecutions">
+          <el-select :model-value="projectFilter" :placeholder="$t('appAutomation.execution.allProjects')" clearable filterable @change="switchProject">
             <el-option v-for="p in projectList" :key="p.id" :label="p.name" :value="p.id" />
           </el-select>
         </el-col>
@@ -160,12 +163,16 @@
 </template>
 
 <script setup>
+import { useRoute } from 'vue-router'
+const focus = useRoute().query.focus
+const recordId = /^\d+$/.test(focus) ? Number(focus) : undefined
+import { useProjectPicker } from '@/composables/useProjectPicker'
 import { ref, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   getExecutionList,
   stopExecution as apiStopExecution,
-  getAppProjects
+  getAppProjectOptions
 } from '@/api/app-automation'
 import { Search, Refresh } from '@element-plus/icons-vue'
 import { getExecutionStatusType, getExecutionStatusText, getDisplayStatus, formatDateTime } from '@/utils/app-automation-helpers'
@@ -192,6 +199,7 @@ const loadExecutions = async () => {
   loading.value = true
   try {
     const params = {
+      id: recordId,
       page: currentPage.value,
       page_size: pageSize.value,
       search: searchQuery.value,
@@ -278,7 +286,7 @@ const stopAutoRefresh = () => {
 }
 
 onMounted(() => {
-  getAppProjects({ page_size: 100 }).then(res => { projectList.value = res.data.results || res.data || [] }).catch(() => {})
+  getAppProjectOptions().then(res => { projectList.value = res.data.results || res.data || [] }).catch(() => {})
   loadExecutions()
   startAutoRefresh()
 })
@@ -286,6 +294,8 @@ onMounted(() => {
 onUnmounted(() => {
   stopAutoRefresh()
 })
+
+const switchProject = useProjectPicker('app', projectFilter, projectList, loadExecutions)
 </script>
 
 <style scoped lang="scss">

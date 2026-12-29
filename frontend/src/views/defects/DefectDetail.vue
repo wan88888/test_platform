@@ -6,11 +6,11 @@
         <div class="sub-title">{{ defect.code || `#${defect.id || '-'}` }}</div>
       </div>
       <div class="header-actions">
-        <el-button @click="router.push('/defects/list')">
+        <el-button @click="router.push({ path: '/defects/list', query: route.query })">
           <el-icon><Back /></el-icon>
           返回列表
         </el-button>
-        <el-button type="primary" @click="router.push(`/defects/${route.params.id}/edit`)">
+        <el-button type="primary" @click="router.push({ path: `/defects/${route.params.id}/edit`, query: route.query })">
           <el-icon><Edit /></el-icon>
           编辑
         </el-button>
@@ -40,6 +40,15 @@
             <el-descriptions-item label="处理人">{{ getName(defect.assignee) }}</el-descriptions-item>
             <el-descriptions-item label="提交人">{{ getName(defect.reporter) }}</el-descriptions-item>
             <el-descriptions-item label="创建时间">{{ formatDate(defect.created_at) }}</el-descriptions-item>
+            <el-descriptions-item v-if="defect.related_testcase" label="关联用例" :span="2">
+              <router-link :to="'/ai-generation/testcases/' + defect.related_testcase.id">{{ defect.related_testcase.title }}</router-link>
+            </el-descriptions-item>
+            <el-descriptions-item v-if="defect.execution" label="来源计划" :span="2">
+              {{ defect.execution.name }} · {{ defect.execution.run }}
+              <el-button link type="primary" @click="openExecution">
+                {{ defect.status === 'resolved' ? '进入回归执行' : '查看执行用例' }}
+              </el-button>
+            </el-descriptions-item>
           </el-descriptions>
 
           <el-divider />
@@ -113,7 +122,7 @@
           </template>
           <div v-if="attachments.length" class="attachment-list">
             <div v-for="attachment in attachments" :key="attachment.id" class="attachment-item">
-              <el-link :href="attachment.file" type="primary" target="_blank">{{ attachment.name }}</el-link>
+              <el-link @click="downloadEvidence(attachment)" type="primary">{{ attachment.name }}</el-link>
               <span>{{ getName(attachment.uploaded_by) }} · {{ formatDate(attachment.uploaded_at) }}</span>
             </div>
           </div>
@@ -128,8 +137,11 @@
             <el-button @click="openAction('assign')">指派</el-button>
             <el-button type="primary" @click="openAction('startProgress')">开始修复</el-button>
             <el-button @click="openAction('resolve')">提交修复</el-button>
-            <el-button type="success" @click="openAction('verify')">回归通过</el-button>
-            <el-button type="warning" @click="openAction('reopen')">重新打开</el-button>
+            <el-button v-if="defect.execution && defect.status === 'resolved'" type="success" @click="openExecution">执行关联用例</el-button>
+            <template v-else>
+              <el-button type="success" @click="openAction('verify')">回归通过</el-button>
+              <el-button type="warning" @click="openAction('reopen')">重新打开</el-button>
+            </template>
             <el-button type="danger" @click="openAction('reject')">驳回</el-button>
             <el-button type="info" @click="openAction('close')">关闭</el-button>
           </div>
@@ -181,6 +193,7 @@
 </template>
 
 <script setup>
+import { downloadEvidence } from '@/utils/executionEvidence'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -276,6 +289,11 @@ const loadDefect = async () => {
   } finally {
     loading.value = false
   }
+}
+
+function openExecution() {
+  const { execution, id } = defect.value
+  router.push({ path: '/ai-generation/executions/' + execution.plan, query: { case: execution.id, regression: id } })
 }
 
 const openAction = (action) => {

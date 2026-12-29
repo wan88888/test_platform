@@ -291,12 +291,13 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
 import { ref, reactive, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Document, Delete, WarningFilled } from '@element-plus/icons-vue'
 import {
-  getUiProjects,
+  getUiProjectOptions,
   getTestExecutions,
   deleteTestExecution
 } from '@/api/ui_automation'
@@ -325,7 +326,7 @@ const activeTab = ref('logs')
 // 加载项目列表
 const loadProjects = async () => {
   try {
-    const response = await getUiProjects({ page_size: 100 })
+    const response = await getUiProjectOptions()
     projects.value = response.data.results || response.data
   } catch (error) {
     console.error('Failed to load projects:', error)
@@ -509,10 +510,12 @@ const formatDuration = (seconds) => {
 onMounted(async () => {
   await loadProjects()
   if (projects.value.length > 0) {
-    selectedProject.value = projects.value[0].id
+    selectedProject.value = projects.value.find(p => p.id === selectedProject.value)?.id ?? projects.value[0].id
   }
   await loadReports()
 })
+
+useProjectPicker('ui', selectedProject, projects, onProjectChange, true)
 </script>
 
 <style scoped lang="scss">

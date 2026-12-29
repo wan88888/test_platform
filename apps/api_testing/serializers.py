@@ -107,6 +107,7 @@ class ApiCollectionSerializer(serializers.ModelSerializer):
 
 
 class ApiRequestSerializer(serializers.ModelSerializer):
+    project_id = serializers.IntegerField(source='collection.project_id', read_only=True, allow_null=True)
     created_by = UserSerializer(read_only=True)
     collection = serializers.PrimaryKeyRelatedField(
         queryset=ApiCollection.objects.all(),
@@ -117,7 +118,7 @@ class ApiRequestSerializer(serializers.ModelSerializer):
     class Meta:
         model = ApiRequest
         fields = [
-            'id', 'name', 'description', 'request_type', 'method', 'url',
+            'id', 'project_id', 'name', 'description', 'request_type', 'method', 'url',
             'headers', 'params', 'body', 'auth', 'pre_request_script',
             'post_request_script', 'assertions', 'extract_rules', 'collection', 'order', 'created_by',
             'created_at', 'updated_at'

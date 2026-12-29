@@ -88,6 +88,10 @@ export function getEnvironments(params) {
 }
 
 // 获取项目列表
+export function getApiProjectOptions() {
+  return request.get('/projects/list/', { params: { module: 'api' } })
+}
+
 export function getApiProjects(params) {
   return request({
     url: '/api-testing/projects/',

@@ -204,7 +204,7 @@
 import { useAccess } from '@/stores/access'
 const access = useAccess()
 import { ref, reactive, computed, onMounted } from 'vue'
-import { ElMessage, ElMessageBox, ElDescriptions, ElDescriptionsItem } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { Plus } from '@element-plus/icons-vue'
 import api from '@/utils/api'

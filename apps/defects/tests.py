@@ -1,5 +1,8 @@
+from io import BytesIO
+
 from django.urls import reverse
 from django.core.files.uploadedfile import SimpleUploadedFile
+from pypdf import PdfReader
 from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
@@ -23,6 +26,18 @@ class DefectApiTests(APITestCase):
         self.version.projects.add(self.project)
         self.client.force_authenticate(self.tester)
         self.list_url = reverse('defects-list')
+
+    def test_personal_scopes_respect_membership_and_project(self):
+        hidden = Project.objects.create(name='Hidden', owner=self.other_user)
+        for project in [hidden, self.project]:
+            Defect.objects.create(title='mine', project=project, reporter=self.other_user, assignee=self.tester)
+            Defect.objects.create(title='verify', project=project, reporter=self.tester, status='resolved')
+            Defect.objects.create(title='critical', project=project, reporter=self.developer, severity='blocker')
+        for scope, expected in [('mine', 'mine'), ('verifyMine', 'verify'), ('critical', 'critical')]:
+            data = self.client.get(self.list_url, {'scope': scope}).data
+            self.assertEqual([r['title'] for r in data['results']], [expected])
+        self.assertEqual(self.client.get(self.list_url, {'scope': 'week'}).data['count'], 3)
+        self.assertEqual(self.client.get(self.list_url, {'scope': 'mine', 'project': hidden.pk}).data['count'], 0)
 
     def test_create_defect(self):
         response = self.client.post(self.list_url, self.build_payload(), format='json')
@@ -184,13 +199,17 @@ class DefectApiTests(APITestCase):
         self.assertEqual(response.data['severe'], 1)
 
     def test_export_report(self):
-        Defect.objects.create(title='阻塞缺陷', project=self.project, reporter=self.tester, severity='blocker')
+        defect = Defect.objects.create(title='阻塞缺陷', project=self.project, reporter=self.tester, severity='blocker')
 
         response = self.client.get(reverse('defects-export-report'))
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response['Content-Type'], 'application/pdf')
         self.assertIn('attachment; filename="defect-report.pdf"', response['Content-Disposition'])
+        report = PdfReader(BytesIO(response.content), strict=True)
+        text = report.pages[0].extract_text()
+        self.assertIn('TestHub', text)
+        self.assertIn(defect.code, text)
 
     def build_payload(self):
         return {

@@ -5,7 +5,7 @@
         <h1 class="page-title">{{ $t('testcase.importRecordTitle') }}</h1>
       </div>
       <div class="header-actions">
-        <el-button @click="router.push('/ai-generation/testcases')">
+        <el-button @click="router.push({ path: '/ai-generation/testcases', query: $route.query })">
           {{ $t('testcase.backToList') }}
         </el-button>
         <el-button type="primary" @click="fetchRecords">

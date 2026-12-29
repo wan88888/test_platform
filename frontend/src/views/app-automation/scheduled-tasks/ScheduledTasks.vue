@@ -247,6 +247,8 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
+import { toRef as projectRef } from 'vue'
 import { useAccess } from '@/stores/access'
 const access = useAccess()
 import { ref, reactive, onMounted } from 'vue'
@@ -265,7 +267,7 @@ import {
   getTestCaseList,
   getDevicePool,
   getPackageList,
-  getAppProjects,
+  getAppProjectOptions,
 } from '@/api/app-automation.js'
 
 const { t } = useI18n()
@@ -294,7 +296,7 @@ const defaultForm = {
 const form = reactive({ ...defaultForm })
 
 onMounted(() => {
-  getAppProjects({ page_size: 100 }).then(res => { projectList.value = res.data.results || res.data || [] }).catch(() => {})
+  getAppProjectOptions().then(res => { projectList.value = res.data.results || res.data || [] }).catch(() => {})
   loadTasks()
   loadOptions()
 })
@@ -433,6 +435,8 @@ const formatDateTime = (s) => {
     hour: '2-digit', minute: '2-digit', second: '2-digit',
   }).replace(/\//g, '-')
 }
+
+useProjectPicker('app', projectRef(filters, 'project'), projectList, loadTasks)
 </script>
 
 <style scoped>

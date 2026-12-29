@@ -144,6 +144,7 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, View, Edit, Delete, EditPen } from '@element-plus/icons-vue'
@@ -151,7 +152,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
 import {
-  getUiProjects,
+  getUiProjectOptions,
   getTestScripts,
   updateTestScript,
   deleteTestScript
@@ -187,7 +188,7 @@ const renameForm = reactive({
 // 加载项目列表
 const loadProjects = async () => {
   try {
-    const response = await getUiProjects({ page_size: 100 })
+    const response = await getUiProjectOptions()
     projects.value = response.data.results || response.data
   } catch (error) {
     ElMessage.error(t('uiAutomation.script.messages.loadProjectsFailed'))
@@ -375,10 +376,12 @@ onMounted(async () => {
   await loadProjects()
 
   if (projects.value.length > 0) {
-    selectedProject.value = projects.value[0].id
+    selectedProject.value = projects.value.find(p => p.id === selectedProject.value)?.id ?? projects.value[0].id
     await loadScripts()
   }
 })
+
+useProjectPicker('ui', selectedProject, projects, onProjectChange, true)
 </script>
 
 <style scoped>

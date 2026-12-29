@@ -271,6 +271,7 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
 import { ref, reactive, computed, onMounted, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -279,7 +280,7 @@ import {
   Folder, Document as DocumentIcon, Operation, DocumentCopy, ArrowDown
 } from '@element-plus/icons-vue'
 import {
-  getUiProjects,
+  getUiProjectOptions,
   getElements,
   createElement,
   getElementDetail,
@@ -488,7 +489,7 @@ onMounted(async () => {
 
   if (projects.value.length > 0) {
     console.log('设置初始项目为:', projects.value[0].id)
-    selectedProject.value = projects.value[0].id
+    selectedProject.value = projects.value.find(p => p.id === selectedProject.value)?.id ?? projects.value[0].id
     await onProjectChange()
     console.log('onProjectChange完成')
   }
@@ -502,7 +503,7 @@ onMounted(async () => {
 // 加载项目列表
 const loadProjects = async () => {
   try {
-    const response = await getUiProjects()
+    const response = await getUiProjectOptions()
     projects.value = response.data?.results || response.data || []
   } catch (error) {
     console.error('获取项目列表失败:', error)
@@ -1322,6 +1323,8 @@ const updatePage = async () => {
     ElMessage.error(t('uiAutomation.element.messages.pageUpdateFailed'))
   }
 }
+
+useProjectPicker('ui', selectedProject, projects, onProjectChange, true)
 </script>
 
 <style scoped>

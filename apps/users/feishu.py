@@ -28,7 +28,7 @@ AUTHORIZE_URL = 'https://accounts.feishu.cn/open-apis/authen/v1/authorize'
 # https://open.feishu.cn/document/common-capabilities/sso/api/obtain-oauth-code
 TOKEN_URL = 'https://open.feishu.cn/open-apis/authen/v2/oauth/token'
 USER_INFO_URL = 'https://open.feishu.cn/open-apis/authen/v1/user_info'
-COOKIE_NAME = 'testhub_feishu_browser'
+COOKIE_NAME = settings.FEISHU_BROWSER_COOKIE_NAME
 ATTEMPT_TTL = 300
 logger = logging.getLogger(__name__)
 

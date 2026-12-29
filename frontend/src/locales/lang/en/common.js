@@ -1,4 +1,13 @@
 export default {
+  pageLoadFailed: 'Page failed to load. Check your connection and refresh.',
+  unsavedChanges: 'Unsaved changes will be lost if you leave.',
+  leavePage: 'Leave page',
+  stayOnPage: 'Stay on page',
+  leaveWithDraft: 'Your changes have not been submitted. You can restore the draft in this tab.',
+  unsavedFiles: 'Unuploaded attachments must be selected again.',
+  restoreDraftPrompt: 'Restore the unsaved draft in this tab? It will replace the current form. Select attachments again if needed.',
+  restoreDraft: 'Restore draft',
+  discardDraft: 'Discard draft',
   confirm: 'Confirm',
   cancel: 'Cancel',
   save: 'Save',

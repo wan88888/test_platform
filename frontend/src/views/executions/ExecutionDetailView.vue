@@ -1,7 +1,7 @@
 <template>
   <div class="execution-detail">
     <!-- 页面头部：扁平、克制，Grafana 式仪表盘标题区 -->
-    <header class="plan-header">
+    <header v-if="!runner" class="plan-header">
       <div class="plan-header__title-row">
         <h1 class="plan-header__title">{{ testPlan.name }}</h1>
         <span v-if="testPlan.version" class="version-chip">
@@ -23,9 +23,12 @@
       </div>
     </header>
 
+    <CaseRunner v-if="runner" :run="runner.run" :plan="testPlan.name" :start-id="runner.id"
+      :saved="savedState" :dirty="isRowDirty" @busy="runner.run.ui.busy = $event" @saved="acceptResult" @exit="exitRunner" @history="viewCaseHistory" />
+    <div v-show="!runner">
     <!-- 测试执行区 -->
     <template v-if="testPlan.test_runs && testPlan.test_runs.length > 0">
-      <section v-for="run in testPlan.test_runs" :key="run.id" class="run-card">
+      <section v-for="run in testPlan.test_runs" :key="run.id" :id="'run-' + run.id" class="run-card">
         <!-- 运行头部：标题 + 状态 + 进度 + 批量保存 -->
         <div class="run-card__head">
           <div class="run-card__title-row">
@@ -40,12 +43,16 @@
               v-if="dirtyCount(run) > 0"
               size="small"
               type="primary"
-              :loading="batchRunId === run.id"
-              :disabled="!access.can('projects', run.project, 'run')" @click="saveAllInRun(run)">
+              :loading="run.ui.busy === 'save'"
+              :disabled="!!run.ui.busy || !access.can('projects', run.project, 'run')" @click="saveAllInRun(run)">
               {{ $t('execution.batchSaveAll') }} ({{ dirtyCount(run) }})
             </el-button>
           </div>
 
+          <el-button class="start-run" type="primary" plain icon="VideoPlay" :disabled="!!run.ui.busy || !run.run_cases.length"
+            @click="startRunner(run, run.run_cases.find(c => ['untested', 'retest'].includes(c.status)) || run.run_cases[0])">
+            {{ t('flow.focus') }}
+          </el-button>
           <div class="run-progress">
             <span class="run-progress__pct">{{ run.progress.progress }}%</span>
             <div class="run-progress__track">
@@ -83,36 +90,41 @@
         </div>
 
         <!-- 批量操作按钮 -->
-        <div v-if="selectedCases.length > 0" class="batch-actions">
+        <div v-if="run.ui.selected.length > 0" class="batch-actions">
           <el-button
             type="danger"
             :icon="Delete"
-            @click="batchDeleteCases"
-            :disabled="isDeleting">
-            {{ $t('execution.batchDelete') }} ({{ selectedCases.length }})
+            @click="batchDeleteCases(run)"
+            :loading="run.ui.busy === 'delete'"
+            :disabled="!!run.ui.busy || !access.can('projects', run.project)">
+            {{ $t('execution.batchDelete') }} ({{ run.ui.selected.length }})
           </el-button>
         </div>
 
         <!-- 用例表格 -->
         <el-table
-          ref="tableRef"
-          :data="paginatedCases(run.run_cases)"
+          :data="run.ui.rows"
           style="width: 100%"
           class="execution-table"
           :row-class-name="rowClassName"
-          @selection-change="handleSelectionChange"
+          @selection-change="run.ui.selected = $event"
           :row-key="(row) => row.id">
-          <el-table-column type="selection" width="48" :selectable="() => access.can('projects', run.project)" :reserve-selection="true" />
+          <el-table-column type="selection" width="48" :selectable="() => !run.ui.busy && access.can('projects', run.project)" />
           <el-table-column
             type="index"
             :label="$t('execution.serialNumber')"
             width="72"
-            :index="getSerialNumber" />
-          <el-table-column prop="testcase" :label="$t('execution.testCase')" min-width="250" />
+            :index="index => startIndex(run) + index + 1" />
+          <el-table-column prop="testcase" :label="$t('execution.testCase')" min-width="250">
+            <template #default="{ row }">
+              <el-link type="primary" :disabled="!!run.ui.busy" @click="startRunner(run, row)">{{ row.testcase }}</el-link>
+              <small v-if="row.defects.length" style="display:block">{{ t('flow.linked') }} · {{ row.defects.length }}</small>
+            </template>
+          </el-table-column>
           <el-table-column :label="$t('execution.executionStatus')" width="160">
             <template #default="scope">
               <el-select
-                v-model="scope.row.status" :disabled="!access.can('projects', run.project, 'run')"
+                v-model="scope.row.status" :disabled="!!run.ui.busy || !access.can('projects', run.project, 'run')"
                 size="small"
                 class="status-select">
                 <el-option :label="$t('execution.untested')" value="untested" />
@@ -126,7 +138,7 @@
           <el-table-column :label="$t('execution.comments')" min-width="250">
             <template #default="scope">
               <el-input
-                v-model="scope.row.comments" :disabled="!access.can('projects', run.project, 'run')"
+                v-model="scope.row.comments" :disabled="!!run.ui.busy || !access.can('projects', run.project, 'run')"
                 :placeholder="$t('execution.commentsPlaceholder')"
                 type="textarea"
                 :rows="2"
@@ -141,8 +153,8 @@
                   size="small"
                   type="primary"
                   :icon="Check"
-                  :loading="savingId === scope.row.id"
-                  :disabled="!access.can('projects', run.project, 'run') || !isRowDirty(scope.row)"
+                  :loading="run.ui.busy === scope.row.id"
+                  :disabled="!!run.ui.busy || !access.can('projects', run.project, 'run') || !isRowDirty(scope.row)"
                   @click="saveRunCase(scope.row, run)">
                   {{ $t('common.save') }}
                 </el-button>
@@ -160,13 +172,13 @@
         <!-- 分页组件 -->
         <div v-if="run.run_cases && run.run_cases.length > 0" class="pagination-container">
           <el-pagination
-            v-model:current-page="currentPage"
-            v-model:page-size="pageSize"
+            v-model:current-page="run.ui.page"
+            v-model:page-size="run.ui.size"
             :page-sizes="[10, 20, 50, 100]"
             :total="run.run_cases.length"
             layout="total, sizes, prev, pager, next, jumper"
-            @current-change="handlePageChange"
-            @size-change="handleSizeChange">
+            :disabled="!!run.ui.busy"
+            @size-change="run.ui.page = 1">
           </el-pagination>
         </div>
       </section>
@@ -177,6 +189,7 @@
       {{ $t('execution.noRuns') }}
     </div>
 
+    </div>
     <!-- 历史记录对话框 -->
     <el-dialog
       :title="$t('execution.executionHistory')"
@@ -188,6 +201,12 @@
             <el-tag :type="getStatusType(scope.row.status)">
               {{ getStatusText(scope.row.status) }}
             </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="actual_result" :label="t('flow.actual')" show-overflow-tooltip />
+        <el-table-column :label="t('flow.evidence')">
+          <template #default="{ row }">
+            <el-link v-for="file in row.attachments" :key="file.id" type="primary" @click="downloadEvidence(file)">{{ file.name }}</el-link>
           </template>
         </el-table-column>
         <el-table-column prop="comments" :label="$t('execution.comments')" show-overflow-tooltip />
@@ -203,9 +222,12 @@
 </template>
 
 <script setup>
+import CaseRunner from './CaseRunner.vue'
+import { saveExecution, downloadEvidence } from '@/utils/executionEvidence'
 import { useAccess } from '@/stores/access'
 const access = useAccess()
-import { ref, onMounted } from 'vue'
+import { computed, reactive, ref, nextTick, onMounted } from 'vue'
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -216,27 +238,41 @@ const { t } = useI18n()
 
 const route = useRoute()
 const testPlan = ref({})
+const focusedId = Number(route.query.case)
+const runner = ref(null)
+function startRunner(run, row) {
+  if (row) runner.value = { run, id: row.id }
+}
+async function exitRunner(id) {
+  const run = runner.value.run
+  run.ui.page = Math.floor(run.run_cases.findIndex(row => row.id === id) / run.ui.size) + 1
+  runner.value = null
+  await nextTick()
+  document.getElementById('run-' + run.id)?.scrollIntoView({ block: 'start' })
+}
 const historyDialogVisible = ref(false)
 const currentCaseHistory = ref([])
-const selectedCases = ref([])
-const currentPage = ref(1)
-const pageSize = ref(10)
-const isDeleting = ref(false)
-const tableRef = ref(null)
 const loaded = ref(false)
 
 // 已保存快照：row.id -> { status, comments }，用于判断某行是否有未提交的改动
 const savedState = ref({})
-// 单行保存中的用例 id；批量保存中的 run.id
-const savingId = ref(null)
-const batchRunId = ref(null)
-
 const fetchTestPlan = async () => {
   try {
     const planId = route.params.id
     const response = await api.get(`/executions/plans/${planId}/`)
-    testPlan.value = response.data
+    const plan = reactive(response.data)
+    for (const run of plan.test_runs || []) {
+      // 保持表格数据引用稳定，仅在本组翻页或记录变化时重置勾选。
+      const index = run.run_cases.findIndex(row => row.id === focusedId)
+      if (index >= 0 && route.query.regression) startRunner(run, run.run_cases[index])
+      run.ui = { page: Math.max(1, Math.floor(index / 10) + 1), size: 10, selected: [], busy: null, rows: computed(() => paginatedCases(run)) }
+    }
+    testPlan.value = plan
     buildSavedState()
+    if (focusedId && !runner.value) {
+      await nextTick()
+      document.querySelector('.execution-table .row-focused')?.scrollIntoView({ block: 'center' })
+    }
   } catch (error) {
     ElMessage.error(t('execution.fetchDetailFailed'))
   } finally {
@@ -245,6 +281,7 @@ const fetchTestPlan = async () => {
 }
 
 // 依据当前已持久化的数据构建"已保存快照"
+const snapshot = row => ({ status: row.status, comments: row.comments || '', actual_result: row.actual_result || '' })
 const buildSavedState = () => {
   const map = {}
   const runs = testPlan.value.test_runs
@@ -252,7 +289,7 @@ const buildSavedState = () => {
     for (const run of runs) {
       if (run.run_cases) {
         for (const rc of run.run_cases) {
-          map[rc.id] = { status: rc.status, comments: rc.comments || '' }
+          map[rc.id] = snapshot(rc)
         }
       }
     }
@@ -264,7 +301,8 @@ const buildSavedState = () => {
 const isRowDirty = (runCase) => {
   const saved = savedState.value[runCase.id]
   if (!saved) return false
-  return runCase.status !== saved.status || (runCase.comments || '') !== saved.comments
+  return !!runCase.files?.length || runCase.status !== saved.status ||
+    (runCase.comments || '') !== saved.comments || (runCase.actual_result || '') !== saved.actual_result
 }
 
 // 某 run 内未提交的用例数
@@ -274,7 +312,7 @@ const dirtyCount = (run) => {
 }
 
 // 表格行样式：未提交行加 row-dirty 类
-const rowClassName = ({ row }) => (isRowDirty(row) ? 'row-dirty' : '')
+const rowClassName = ({ row }) => isRowDirty(row) ? 'row-dirty' : row.id === focusedId ? 'row-focused' : ''
 
 // 本地重算 run 进度（与后端 progress_stats 公式一致），
 // 避免整页 fetchTestPlan 刷新替换行对象、从而丢失其他行的未提交草稿
@@ -288,57 +326,65 @@ const recomputeProgress = (run) => {
   p.blocked = 0
   p.retest = 0
   for (const c of cases) {
-    if (c.status && p[c.status] !== undefined) p[c.status]++
+    const status = savedState.value[c.id]?.status
+    if (status && p[status] !== undefined) p[status]++
   }
   p.tested = p.passed + p.failed + p.blocked + p.retest
   p.progress = p.total > 0 ? Math.round((p.tested / p.total) * 100 * 10) / 10 : 0
 }
 
-// 保存单个用例：状态 + 备注一次提交，只产生一条历史记录
-const saveRunCase = async (runCase, run) => {
-  if (!isRowDirty(runCase)) return
-  savingId.value = runCase.id
+useUnsavedChanges(() => testPlan.value.test_runs?.some(run => run.ui.busy || dirtyCount(run)))
+
+function acceptResult(row, data, run) {
+  const values = snapshot(data)
+  Object.assign(row, values, { updated_at: data.updated_at, defects: data.defects, files: [] })
+  savedState.value[row.id] = values
+  if (run) recomputeProgress(run)
+}
+
+const persistRow = async row => {
+  const payload = { status: row.status }
+  for (const key of ['comments','actual_result']) {
+    if (row[key] !== savedState.value[row.id][key]) payload[key] = row[key]
+  }
+  acceptResult(row, await saveExecution(row, payload))
+}
+
+const saveRunCase = async (row, run) => {
+  if (run.ui.busy || !isRowDirty(row)) return
+  run.ui.busy = row.id
   try {
-    await api.patch(`/executions/run_cases/${runCase.id}/update_status/`, {
-      status: runCase.status,
-      comments: runCase.comments || ''
-    })
-    // 本地同步快照 -> 行变为"已保存"
-    savedState.value[runCase.id] = { status: runCase.status, comments: runCase.comments || '' }
-    if (run) recomputeProgress(run)
+    await persistRow(row)
+    recomputeProgress(run)
     ElMessage.success(t('execution.statusUpdateSuccess'))
-  } catch (error) {
-    ElMessage.error(t('execution.statusUpdateFailed'))
+  } catch (e) {
+    ElMessage.error(e.response?.data?.detail || t('execution.statusUpdateFailed'))
   } finally {
-    savingId.value = null
+    run.ui.busy = null
   }
 }
 
-// 批量保存某 run 内所有未提交用例
 const saveAllInRun = async (run) => {
-  const dirty = (run.run_cases || []).filter(rc => isRowDirty(rc))
-  if (!dirty.length) return
-  batchRunId.value = run.id
-  let ok = 0
-  let fail = 0
-  for (const rc of dirty) {
-    try {
-      await api.patch(`/executions/run_cases/${rc.id}/update_status/`, {
-        status: rc.status,
-        comments: rc.comments || ''
-      })
-      savedState.value[rc.id] = { status: rc.status, comments: rc.comments || '' }
-      ok++
-    } catch (error) {
-      fail++
+  const rows = run.run_cases.filter(isRowDirty)
+  if (run.ui.busy || !rows.length) return
+  run.ui.busy = 'save'
+  let failCount = 0
+  try {
+    for (const row of rows) {
+      try {
+        await persistRow(row)
+      } catch {
+        failCount++
+      }
     }
-  }
-  recomputeProgress(run)
-  batchRunId.value = null
-  if (fail > 0) {
-    ElMessage.success(t('execution.batchSavePartialSuccess', { successCount: ok, failCount: fail }))
-  } else {
-    ElMessage.success(t('execution.batchSaveSuccess', { count: ok }))
+    recomputeProgress(run)
+    if (failCount) {
+      ElMessage.warning(t('execution.batchSavePartialSuccess', { successCount: rows.length - failCount, failCount }))
+    } else {
+      ElMessage.success(t('execution.batchSaveSuccess', { count: rows.length }))
+    }
+  } finally {
+    run.ui.busy = null
   }
 }
 
@@ -352,106 +398,46 @@ const viewCaseHistory = async (runCase) => {
   }
 }
 
-// 处理选择变化
-const handleSelectionChange = (selection) => {
-  selectedCases.value = selection
-}
+const startIndex = run => (run.ui.page - 1) * run.ui.size
+const paginatedCases = run => run.run_cases.slice(startIndex(run), startIndex(run) + run.ui.size)
 
-// 清空所有表格选择（tableRef 在 v-for 下可能是数组）
-const clearAllSelections = () => {
-  if (!tableRef.value) return
-  const tables = Array.isArray(tableRef.value) ? tableRef.value : [tableRef.value]
-  tables.forEach(tbl => tbl && tbl.clearSelection && tbl.clearSelection())
-}
+const batchDeleteCases = async (run) => {
+  if (run.ui.busy || !access.can('projects', run.project)) return
+  // 确认框和请求使用同一份快照，范围限于当前执行组的这一页。
+  const selected = new Set(run.ui.selected.map(row => row.id))
+  const rows = paginatedCases(run).filter(row => selected.has(row.id))
+  if (!rows.length) return
 
-// 批量删除：本地移除 + 重算进度（不整页刷新，保留其他行未提交草稿）
-const batchDeleteCases = async () => {
-  if (selectedCases.value.length === 0) {
-    ElMessage.warning(t('execution.selectCasesFirst'))
-    return
-  }
-
+  run.ui.busy = 'delete'
   try {
-    await ElMessageBox.confirm(
-      t('execution.batchDeleteCasesConfirm', { count: selectedCases.value.length }),
+    const confirmed = await ElMessageBox.confirm(
+      t('execution.batchDeleteCasesConfirm', { run: run.name, count: rows.length }),
       t('common.warning'),
-      {
-        confirmButtonText: t('common.confirm'),
-        cancelButtonText: t('common.cancel'),
-        type: 'warning'
-      }
-    )
+      { confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel'), type: 'warning' }
+    ).catch(() => false)
+    if (!confirmed) return
 
-    isDeleting.value = true
-    let successCount = 0
-    let failCount = 0
-    const deletedIds = new Set()
-
-    for (const runCase of selectedCases.value) {
+    const deleted = new Set()
+    for (const row of rows) {
       try {
-        await api.delete(`/executions/run_cases/${runCase.id}/`)
-        successCount++
-        deletedIds.add(runCase.id)
-      } catch (error) {
-        console.error(`删除用例 ${runCase.id} 失败:`, error)
-        failCount++
+        await api.delete(`/executions/run_cases/${row.id}/`)
+        deleted.add(row.id)
+        delete savedState.value[row.id]
+      } catch {
+        // 未成功删除的记录保留在原组中。
       }
     }
-
-    // 本地移除已删除用例并重算进度
-    if (deletedIds.size > 0 && testPlan.value.test_runs) {
-      for (const run of testPlan.value.test_runs) {
-        if (run.run_cases) {
-          run.run_cases = run.run_cases.filter(rc => !deletedIds.has(rc.id))
-          recomputeProgress(run)
-        }
-      }
-      for (const id of deletedIds) delete savedState.value[id]
-    }
-
-    selectedCases.value = []
-    clearAllSelections()
-
-    if (successCount > 0) {
-      if (failCount > 0) {
-        ElMessage.success(t('execution.batchDeleteCasesPartialSuccess', { successCount, failCount }))
-      } else {
-        ElMessage.success(t('execution.batchDeleteCasesSuccess', { successCount }))
-      }
-    } else {
-      ElMessage.error(t('execution.batchDeleteFailed'))
-    }
-  } catch (error) {
-    if (error !== 'cancel') {
-      console.error('批量删除失败:', error)
-      ElMessage.error(t('execution.batchDeleteFailed'))
-    }
+    run.run_cases = run.run_cases.filter(row => !deleted.has(row.id))
+    run.ui.page = Math.min(run.ui.page, Math.max(1, Math.ceil(run.run_cases.length / run.ui.size)))
+    recomputeProgress(run)
+    const successCount = deleted.size
+    const failCount = rows.length - successCount
+    if (!successCount) ElMessage.error(t('execution.batchDeleteFailed'))
+    else if (failCount) ElMessage.warning(t('execution.batchDeleteCasesPartialSuccess', { successCount, failCount }))
+    else ElMessage.success(t('execution.batchDeleteCasesSuccess', { successCount }))
   } finally {
-    isDeleting.value = false
+    run.ui.busy = null
   }
-}
-
-// 分页相关
-const paginatedCases = (cases) => {
-  if (!cases) return []
-  const start = (currentPage.value - 1) * pageSize.value
-  const end = start + pageSize.value
-  return cases.slice(start, end)
-}
-
-const getSerialNumber = (index) => {
-  return (currentPage.value - 1) * pageSize.value + index + 1
-}
-
-const handlePageChange = () => {
-  selectedCases.value = []
-  clearAllSelections()
-}
-
-const handleSizeChange = () => {
-  currentPage.value = 1
-  selectedCases.value = []
-  clearAllSelections()
 }
 
 const formatDate = (dateString) => {
@@ -622,6 +608,8 @@ onMounted(() => {
   padding: 20px 24px;
   margin-bottom: 24px;
 }
+
+.start-run { margin-bottom: 12px; }
 
 .run-card__head {
   margin-bottom: 20px;
@@ -863,5 +851,8 @@ onMounted(() => {
   .plan-header__title {
     font-size: 19px;
   }
+}
+.execution-table :deep(.row-focused td.el-table__cell) {
+  background: #e7efff;
 }
 </style>

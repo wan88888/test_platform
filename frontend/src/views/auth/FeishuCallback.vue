@@ -12,6 +12,7 @@
 </template>
 
 <script setup>
+import { useWorkspace } from '@/stores/workspace'
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -37,7 +38,7 @@ onMounted(async () => {
   }
   try {
     const result = await userStore.feishuLogin({ code, state, error })
-    await router.replace(result.documents_authorized ? '/ai-generation/requirement-analysis' : '/home')
+    await router.replace(result.documents_authorized ? '/ai-generation/requirement-analysis' : useWorkspace().prefs.landing)
   } catch (err) {
     errorMessage.value = err.response?.data?.error || t('auth.feishuUnavailable')
     pending.value = false

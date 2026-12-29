@@ -7,6 +7,10 @@ export function getEngineStatus() {
 }
 
 // ==================== 压测项目 ====================
+export function getPerfProjectOptions() {
+  return request.get('/projects/list/', { params: { module: 'perf' } })
+}
+
 export function getPerfProjects(params) {
   return request({ url: '/perf-testing/projects/', method: 'get', params })
 }

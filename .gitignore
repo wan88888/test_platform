@@ -20,11 +20,26 @@ logs/*
 !logs/*/
 logs/*/*
 !logs/*/.gitkeep
-# 忽略.env配置文件(但保留.env.example示例文件)
+# 本机配置、凭据、数据库和备份
 .env
-.sql
+.env.*
+!.env.example
+*.env
+*.pem
+*.key
+*.p12
+*.sqlite
+*.sqlite3
+*.sqlite*-wal
+*.sqlite*-shm
+*.sqlite*-journal
+*.db
+*.sql
+*.sql.gz
+*.dump
+*.bak
+jmeter.log
 static_files/img/
-.bak
 # 忽略所有 app/*/migrations/ 目录下的所有内容 (包括文件和子目录)
 apps/*/migrations/*
 # 使用否定模式，例外地跟踪 __init__.py 文件
@@ -47,6 +62,7 @@ media/requirement_docs/*
 # 忽略缺陷附件上传的文件，但保留.gitkeep
 media/defect_attachments/*
 !media/defect_attachments/.gitkeep
+media/execution_evidence/
 
 # 忽略用例导入文件
 media/testcase_imports

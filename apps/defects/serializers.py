@@ -92,6 +92,21 @@ class DefectListSerializer(serializers.ModelSerializer):
 
 
 class DefectDetailSerializer(DefectListSerializer):
+    execution = serializers.SerializerMethodField()
+
+    def get_execution(self, defect):
+        from apps.executions.results import visible_cases
+        request = self.context.get('request')
+        if not request or not defect.related_testcase_id:
+            return None
+        row = visible_cases(request.user).filter(
+            history__defect=defect, testcase_id=defect.related_testcase_id,
+            test_run__project_id=defect.project_id).select_related('test_run__test_plan').first()
+        if row and defect.pk in row.defects:
+            return dict(id=row.pk, plan=row.test_run.test_plan_id, name=row.test_run.test_plan.name,
+                        run=row.test_run.name, status=row.status)
+        return None
+
     description = serializers.CharField(read_only=True)
     reproduce_steps = serializers.CharField(read_only=True)
     expected_result = serializers.CharField(read_only=True)
@@ -102,6 +117,7 @@ class DefectDetailSerializer(DefectListSerializer):
 
     class Meta(DefectListSerializer.Meta):
         fields = DefectListSerializer.Meta.fields + (
+            'execution',
             'description',
             'reproduce_steps',
             'expected_result',

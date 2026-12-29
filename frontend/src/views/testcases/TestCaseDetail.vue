@@ -3,8 +3,8 @@
     <div class="page-header">
       <h1 class="page-title">{{ $t('testcase.detail') }}</h1>
       <div>
-        <el-button @click="$router.back()">{{ $t('common.back') }}</el-button>
-        <el-button type="primary" @click="editTestCase">{{ $t('common.edit') }}</el-button>
+        <el-button @click="goBack">{{ $t('common.back') }}</el-button>
+        <el-button type="primary" :disabled="!testcase || !access.can('projects', testcase.project)" @click="editTestCase">{{ $t('common.edit') }}</el-button>
       </div>
     </div>
 
@@ -48,6 +48,7 @@
 </template>
 
 <script setup>
+import { useAccess } from '@/stores/access'
 import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -58,6 +59,7 @@ import dayjs from 'dayjs'
 const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const access = useAccess()
 const testcase = ref(null)
 
 const fetchTestCase = async () => {
@@ -69,8 +71,16 @@ const fetchTestCase = async () => {
   }
 }
 
+const goBack = () => {
+  if (window.history.state?.back && window.history.state.back !== route.fullPath) {
+    router.back()
+  } else {
+    router.replace({ path: '/ai-generation/testcases', query: route.query })
+  }
+}
+
 const editTestCase = () => {
-  router.push(`/ai-generation/testcases/${route.params.id}/edit`)
+  router.push({ path: `/ai-generation/testcases/${route.params.id}/edit`, query: route.query })
 }
 
 const getPriorityText = (priority) => {

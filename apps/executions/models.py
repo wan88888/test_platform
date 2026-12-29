@@ -56,20 +56,14 @@ class TestRun(models.Model):
     @property
     def progress_stats(self):
         """执行进度统计"""
-        total = self.run_cases.count()
-        if total == 0:
-            return {'total': 0, 'untested': 0, 'passed': 0, 'failed': 0, 'blocked': 0, 'retest': 0, 'progress': 0}
-        
-        stats = {
-            'total': total,
-            'untested': self.run_cases.filter(status='untested').count(),
-            'passed': self.run_cases.filter(status='passed').count(),
-            'failed': self.run_cases.filter(status='failed').count(),
-            'blocked': self.run_cases.filter(status='blocked').count(),
-            'retest': self.run_cases.filter(status='retest').count(),
-        }
-        stats['tested'] = stats['passed'] + stats['failed'] + stats['blocked'] + stats['retest']
-        stats['progress'] = round((stats['tested'] / total) * 100, 1) if total > 0 else 0
+        # Plan detail already prefetches the rows for rendering.
+        stats = {key: 0 for key, _ in TestRunCase.STATUS_CHOICES}
+        rows = self.run_cases.all()
+        for row in rows:
+            stats[row.status] = stats.get(row.status, 0) + 1
+        stats['total'] = len(rows)
+        stats['tested'] = stats['total'] - stats['untested']
+        stats['progress'] = round(100 * stats['tested'] / len(rows), 1) if rows else 0
         return stats
 
 class TestRunCase(models.Model):
@@ -111,6 +105,8 @@ class TestRunCase(models.Model):
 
 class TestRunCaseHistory(models.Model):
     """测试执行历史"""
+    defect = models.ForeignKey('defects.Defect', on_delete=models.SET_NULL, null=True, blank=True,
+                               related_name='execution_history', verbose_name='本次提交或回归的缺陷')
     run_case = models.ForeignKey(TestRunCase, on_delete=models.CASCADE, related_name='history', verbose_name='执行用例')
     status = models.CharField(max_length=20, choices=TestRunCase.STATUS_CHOICES, verbose_name='执行状态')
     actual_result = models.TextField(blank=True, verbose_name='实际结果')
@@ -123,3 +119,9 @@ class TestRunCaseHistory(models.Model):
         verbose_name = '测试执行历史'
         verbose_name_plural = '测试执行历史'
         ordering = ['-executed_at']
+
+
+class ExecutionAttachment(models.Model):
+    history = models.ForeignKey(TestRunCaseHistory, on_delete=models.CASCADE, related_name='attachments')
+    name = models.CharField(max_length=255)
+    file = models.FileField(upload_to='execution_evidence/')

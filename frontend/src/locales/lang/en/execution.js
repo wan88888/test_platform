@@ -115,7 +115,7 @@ export default {
   selectProjectFirst: 'Please select project first',
   selectProjectBeforeOpenTestcases: 'Please select related project(s) before selecting test cases',
   batchDeleteConfirm: 'Are you sure to delete selected {count} test plans? This action cannot be undone.',
-  batchDeleteCasesConfirm: 'Are you sure to delete selected {count} cases? This action cannot be undone.',
+  batchDeleteCasesConfirm: 'Remove {count} selected execution records and their history from “{run}”? This cannot be undone.',
   batchDeleteSuccess: 'Successfully deleted {successCount} test plans',
   batchDeleteCasesSuccess: 'Successfully deleted {successCount} cases',
   batchDeletePartialSuccess: 'Successfully deleted {successCount} test plans, {failCount} failed',

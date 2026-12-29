@@ -181,6 +181,8 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
+import { getApiProjectOptions } from '@/api/api-testing'
 import { ref, reactive, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -249,10 +251,10 @@ const viewVariables = computed(() => {
 
 const loadProjects = async () => {
   try {
-    const response = await api.get('/api-testing/projects/')
+    const response = await getApiProjectOptions()
     projects.value = response.data.results || response.data
     if (projects.value.length > 0 && !selectedProject.value) {
-      selectedProject.value = projects.value[0].id
+      selectedProject.value = projects.value.find(p => p.id === selectedProject.value)?.id ?? projects.value[0].id
     }
   } catch (error) {
     ElMessage.error(t('apiTesting.messages.error.projectListLoadFailed'))
@@ -494,6 +496,8 @@ onMounted(async () => {
     await loadLocalEnvironments()
   }
 })
+
+useProjectPicker('api', selectedProject, projects, loadLocalEnvironments, true)
 </script>
 
 <style scoped>

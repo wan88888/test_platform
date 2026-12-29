@@ -1,4 +1,13 @@
 export default {
+  pageLoadFailed: '页面加载失败，请检查网络后刷新。',
+  unsavedChanges: '还有未保存的修改，离开后将丢失。',
+  leavePage: '确认离开',
+  stayOnPage: '留在此页',
+  leaveWithDraft: '修改尚未提交。离开后可在当前标签页恢复草稿。',
+  unsavedFiles: '未上传的附件需要重新选择。',
+  restoreDraftPrompt: '发现此页面的未提交草稿。恢复后会替换当前表单内容，附件需要重新选择。',
+  restoreDraft: '恢复草稿',
+  discardDraft: '丢弃草稿',
   confirm: '确定',
   cancel: '取消',
   save: '保存',

@@ -115,7 +115,7 @@ export default {
   selectProjectFirst: '请先选择项目',
   selectProjectBeforeOpenTestcases: '请先选择关联项目，再选择测试用例',
   batchDeleteConfirm: '确定要删除选中的 {count} 个测试计划吗？此操作不可恢复。',
-  batchDeleteCasesConfirm: '确定要删除选中的 {count} 个用例吗？此操作不可恢复。',
+  batchDeleteCasesConfirm: '确定从「{run}」移除选中的 {count} 条执行记录及其历史吗？此操作不可恢复。',
   batchDeleteSuccess: '成功删除 {successCount} 个测试计划',
   batchDeleteCasesSuccess: '成功删除 {successCount} 个用例',
   batchDeletePartialSuccess: '成功删除 {successCount} 个测试计划，{failCount} 个失败',

@@ -244,7 +244,7 @@ class JudgeBatchViewSet(viewsets.ModelViewSet):
         '''
         from django.db import transaction
         with transaction.atomic():
-            batch = self.get_queryset().select_for_update().filter(pk=pk).first()
+            batch = self.get_queryset().select_related(None).select_for_update().filter(pk=pk).first()
             if not batch:
                 return Response({'error': 'batch not found'}, status=status.HTTP_404_NOT_FOUND)
             if batch.status in ('completed', 'failed'):
@@ -277,7 +277,7 @@ class JudgeBatchViewSet(viewsets.ModelViewSet):
         '''
         from django.db import transaction
         with transaction.atomic():
-            batch = self.get_queryset().select_for_update().filter(pk=pk).first()
+            batch = self.get_queryset().select_related(None).select_for_update().filter(pk=pk).first()
             if not batch:
                 return Response({'error': 'batch not found'}, status=status.HTTP_404_NOT_FOUND)
             if batch.total == 0:

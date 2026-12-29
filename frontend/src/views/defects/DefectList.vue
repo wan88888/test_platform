@@ -7,7 +7,7 @@
           <el-icon><Download /></el-icon>
           导出
         </el-button>
-        <el-button type="primary" @click="router.push('/defects/create')">
+        <el-button type="primary" @click="router.push({ path: '/defects/create', query: $route.query })">
           <el-icon><Plus /></el-icon>
           新建缺陷
         </el-button>
@@ -18,7 +18,7 @@
       <div class="filter-bar">
         <el-row :gutter="12">
           <el-col :xs="24" :sm="12" :md="6">
-            <el-input v-model="filters.search" placeholder="搜索标题、编号、描述" clearable @keyup.enter="handleSearch">
+            <el-input v-model="filters.search" placeholder="搜索标题、编号、描述" clearable @input="searchLater" @keyup.enter="handleSearch">
               <template #prefix>
                 <el-icon><Search /></el-icon>
               </template>
@@ -113,51 +113,58 @@
         <el-button size="small" type="primary" @click="submitBatchAction">执行</el-button>
       </div>
 
-      <el-table
+      <DataTable ref="grid" name="defects" :columns="columns" :filters="filters" @apply="restoreView" :selection="selectedRows"
         :data="defects"
         v-loading="loading"
         style="width: 100%"
         @selection-change="selectedRows = $event"
       >
-        <el-table-column type="selection" width="48" />
-        <el-table-column prop="code" label="编号" width="150">
+        <template #presets>
+          <el-button v-for="key in ['allBugs','mine','verifyMine','critical','week']" :key="key" text
+            :type="(filters.scope || 'allBugs')===key?'primary':'default'" @click="preset(key)">{{ t('flow.'+key) }}</el-button>
+        </template>
+          <template #default="{ shown,column }">
+          <el-table-column type="selection" reserve-selection :selectable="row => access.can('projects',row.project)" width="48" />
+        <el-table-column fixed="left" prop="code" label="编号" width="150">
           <template #default="{ row }">
-            <el-link type="primary" @click="router.push(`/defects/${row.id}`)">{{ row.code || `#${row.id}` }}</el-link>
+            <el-link type="primary" @click="router.push({ path: `/defects/${row.id}`, query: $route.query })">{{ row.code || `#${row.id}` }}</el-link>
           </template>
         </el-table-column>
         <el-table-column prop="title" label="标题" min-width="260" show-overflow-tooltip />
-        <el-table-column prop="severity" label="严重级别" width="110">
+        <el-table-column prop="severity" v-if="shown('severity')" v-bind="column('severity', 110)">
           <template #default="{ row }">
             <el-tag :type="getOptionType(severityOptions, row.severity)">{{ getOptionLabel(severityOptions, row.severity) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="priority" label="优先级" width="90">
+        <el-table-column prop="priority" v-if="shown('priority')" v-bind="column('priority', 90)">
           <template #default="{ row }">
             <el-tag :type="getOptionType(priorityOptions, row.priority)">{{ getOptionLabel(priorityOptions, row.priority) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="status" label="状态" width="110">
+        <el-table-column prop="status" v-if="shown('status')" v-bind="column('status', 110)">
           <template #default="{ row }">
             <el-tag :type="getOptionType(statusOptions, row.status)">{{ getOptionLabel(statusOptions, row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="module" label="模块" width="130" show-overflow-tooltip />
-        <el-table-column label="处理人" width="120">
+        <el-table-column prop="module" v-if="shown('module')" v-bind="column('module', 130)" show-overflow-tooltip />
+        <el-table-column v-if="shown('assignee')" v-bind="column('assignee', 120)">
           <template #default="{ row }">{{ getUserName(row.assignee) }}</template>
         </el-table-column>
-        <el-table-column prop="created_at" label="创建时间" width="170">
+        <el-table-column prop="created_at" v-if="shown('created_at')" v-bind="column('created_at', 170)">
           <template #default="{ row }">{{ formatDate(row.created_at) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="170" fixed="right">
+        <el-table-column label="操作" width="196" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" @click="router.push(`/defects/${row.id}`)">详情</el-button>
-            <el-button size="small" type="primary" @click="router.push(`/defects/${row.id}/edit`)">编辑</el-button>
+            <RecordPreview kind="defect" :id="row.id" :title="row.title" />
+              <el-button size="small" @click="router.push({ path: `/defects/${row.id}`, query: $route.query })">详情</el-button>
+            <el-button size="small" type="primary" @click="router.push({ path: `/defects/${row.id}/edit`, query: $route.query })">编辑</el-button>
           </template>
         </el-table-column>
-      </el-table>
+      </template>
+      </DataTable>
 
       <div class="pagination-container">
-        <el-pagination
+        <el-pagination v-if="total > 0"
           v-model:current-page="currentPage"
           :page-size="pageSize"
           :total="total"
@@ -170,10 +177,22 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import DataTable from '@/components/common/DataTable.vue'
+import { computed as tableComputed } from 'vue'
+import RecordPreview from '@/components/common/RecordPreview.vue'
+import { useAccess } from '@/stores/access'
+import {useI18n} from 'vue-i18n'
+const {t}=useI18n()
+const access=useAccess()
+
+import { useProjectPicker } from '@/composables/useProjectPicker'
+import { toRef as projectRef } from 'vue'
+import { useListState } from '@/composables/useListState'
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Plus, Search } from '@element-plus/icons-vue'
+import {debounce} from 'lodash-es'
 import dayjs from 'dayjs'
 import api from '@/utils/api'
 import { bulkActionDefects, exportDefects, getDefects } from '@/api/defects'
@@ -192,8 +211,6 @@ const projects = ref([])
 const versions = ref([])
 const users = ref([])
 const selectedRows = ref([])
-const currentPage = ref(1)
-const pageSize = ref(20)
 const total = ref(0)
 const batchAction = ref('')
 const batchPayload = reactive({
@@ -202,7 +219,8 @@ const batchPayload = reactive({
   version_id: ''
 })
 
-const filters = reactive({
+const { currentPage, pageSize, filters, syncQuery, retryFirstPage } = useListState({
+  scope: '',
   search: '',
   status: '',
   severity: '',
@@ -211,11 +229,12 @@ const filters = reactive({
   project: '',
   version: '',
   assignee: ''
-})
+}, [20])
 
 const buildParams = () => ({
   page: currentPage.value,
   page_size: pageSize.value,
+  scope: filters.scope || undefined,
   search: filters.search || undefined,
   status: filters.status || undefined,
   severity: filters.severity || undefined,
@@ -231,23 +250,27 @@ const normalizeList = (data) => data?.results || data || []
 
 const fetchProjects = async () => {
   try {
-    const response = await api.get('/projects/')
+    const response = await api.get('/projects/list/')
     projects.value = normalizeList(response.data)
   } catch (error) {
     projects.value = []
   }
 }
 
+let versionRequest = 0
 const fetchVersions = async (projectId = filters.project) => {
+  const request = ++versionRequest
+  versions.value = []
   if (!projectId) {
-    versions.value = []
     return
   }
 
   try {
     const response = await api.get(`/versions/projects/${projectId}/versions/`)
+    if (request !== versionRequest) return
     versions.value = normalizeList(response.data)
   } catch (error) {
+    if (request !== versionRequest) return
     versions.value = []
   }
 }
@@ -261,23 +284,32 @@ const fetchUsers = async () => {
   }
 }
 
+let latestRequest = 0
 const fetchDefects = async () => {
+  const request = ++latestRequest
+  syncQuery()
   loading.value = true
   try {
     const response = await getDefects(buildParams())
+    if (request !== latestRequest) return
     const data = response.data || {}
     defects.value = data.results || data || []
     total.value = data.count || defects.value.length
   } catch (error) {
+    if (request !== latestRequest) return
+    if (retryFirstPage(error)) return fetchDefects()
     defects.value = []
     total.value = 0
     ElMessage.warning('缺陷列表接口暂不可用，已显示空列表')
   } finally {
-    loading.value = false
+    if (request === latestRequest) loading.value = false
   }
 }
 
+const searchLater = debounce(() => handleSearch(), 300)
+onBeforeUnmount(searchLater.cancel)
 const handleSearch = () => {
+  searchLater.cancel()
   currentPage.value = 1
   fetchDefects()
 }
@@ -338,8 +370,12 @@ const submitBatchAction = async () => {
   }
 
   try {
-    await bulkActionDefects(data)
-    ElMessage.success('批量操作已提交')
+    if (!await ElMessageBox.confirm(t('flow.confirm',{count:data.defect_ids.length}), '批量操作').catch(()=>false)) return
+    const response = await bulkActionDefects(data)
+    const failures = response.data.results.filter(item=>!item.success)
+    ElMessage.success(t('flow.done',{count:response.data.results.length-failures.length}))
+    if (failures.length) ElMessage.warning(failures.map(item=>'#'+item.id+' '+item.error).join(' · '))
+    grid.value?.clear()
     selectedRows.value = []
     fetchDefects()
   } catch (error) {
@@ -364,8 +400,29 @@ const exportList = async () => {
 onMounted(() => {
   fetchProjects()
   fetchUsers()
+  fetchVersions()
   fetchDefects()
 })
+
+useProjectPicker('projects', projectRef(filters, 'project'), projects, () => { handleProjectFilterChange(); handleSearch() })
+const grid=ref()
+const columns=tableComputed(()=>({
+  severity: '严重级别',
+  priority: '优先级',
+  status: '状态',
+  module: '模块',
+  assignee: '处理人',
+  created_at: '创建时间'
+}))
+function restoreView(values){
+  Object.assign(filters, values)
+  fetchVersions()
+  handleSearch()
+}
+function preset(key){
+  const empty = Object.fromEntries(Object.keys(filters).map(k=>[k,'']))
+  restoreView({...empty, project:filters.project, scope:key==='allBugs'?'':key})
+}
 </script>
 
 <style lang="scss" scoped>

@@ -34,3 +34,9 @@ class AuditEvent(models.Model):
     class Meta:
         ordering = ['-id']
         indexes = [models.Index(fields=['module', 'project_id', '-id'])]
+
+
+class CenterSettings(models.Model):
+    user_id = models.PositiveBigIntegerField(unique=True)
+    options = models.JSONField(default=dict)
+    seen = models.JSONField(default=list)

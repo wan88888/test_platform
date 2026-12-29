@@ -409,6 +409,8 @@
 </template>
 
 <script setup>
+import { useProjectPicker } from '@/composables/useProjectPicker'
+import { toRef as projectRef } from 'vue'
 import { useAccess } from '@/stores/access'
 const access = useAccess()
 import { ref, reactive, computed, onMounted } from 'vue'
@@ -417,7 +419,7 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Refresh, Search, ArrowDown } from '@element-plus/icons-vue'
 import {
-  getPerfProjects,
+  getPerfProjectOptions,
   getPerfScenarios,
   getPerfScheduledTasks,
   createPerfScheduledTask,
@@ -529,7 +531,7 @@ function emptyForm() {
 // ------------------------------------------------------------------ //
 async function loadProjects() {
   try {
-    const res = await getPerfProjects({ page_size: 200 })
+    const res = await getPerfProjectOptions()
     projects.value = res.data.results || res.data || []
   } catch (e) {
     projects.value = []
@@ -767,11 +769,11 @@ onMounted(async () => {
   // 场景列表页「定时压测」入口会带 scenario 过来，直接预置过滤条件
   const qsScenario = parseInt(route.query.scenario, 10)
   if (!Number.isNaN(qsScenario)) filters.scenario = qsScenario
-  const qsProject = parseInt(route.query.project, 10)
-  if (!Number.isNaN(qsProject)) filters.project = qsProject
   await Promise.all([loadProjects(), loadScenarios(filters.project), loadChannels()])
   fetchTasks()
 })
+
+useProjectPicker('perf', projectRef(filters, 'project'), projects, onProjectChange)
 </script>
 
 <style lang="scss" scoped>

@@ -1,0 +1,6 @@
+-r requirements.txt
+
+# 可选压测引擎，完整测试环境中安装，避免修改 Web 服务的依赖。
+locust==2.46.6
+# 2.7 开始弃用此版本 Locust 使用的 ConnectionError 接口。
+geventhttpclient==2.6.3

@@ -849,6 +849,9 @@ class _DbFlushWorker:
             except Exception as exc:  # noqa: BLE001 - 数据库抖动不能中断压测
                 logger.warning('采样点落库失败: %s', exc)
             finally:
+                # The daemon thread outlives individual runs and Django requests.
+                if self._queue.empty():
+                    close_old_connections()
                 self._queue.task_done()
 
 

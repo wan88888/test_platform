@@ -1,9 +1,4 @@
-import elementEn from 'element-plus/es/locale/lang/en'
-import common from './common.js'
-import navModule from './nav.js'
-import auth from './auth.js'
-import projectModule from './project.js'
-import testcaseModule from './testcase.js'
+import base from './base.js'
 import execution from './execution.js'
 import report from './report.js'
 import reviewModule from './review.js'
@@ -23,26 +18,10 @@ import mcpModule from './mcp.js'
 import docsModule from './docs.js'
 
 export default {
-  // 模块化导出
-  common,
-  auth,
+  ...base,
   execution,
   report,
   version,
-
-  // 导航模块
-  nav: navModule.nav,
-  modules: navModule.modules,
-  menu: navModule.menu,
-
-  // 项目模块
-  project: projectModule.project,
-  home: projectModule.home,
-  profile: projectModule.profile,
-
-  // 测试用例模块
-  testcase: testcaseModule.testcase,
-  testSuite: testcaseModule.testSuite,
 
   // Review Module
   reviewList: reviewModule.reviewList,
@@ -92,8 +71,5 @@ export default {
   mcp: mcpModule,
 
   // Docs Center
-  docs: docsModule.docs,
-
-  // Element Plus 语言包
-  ...elementEn
+  docs: docsModule.docs
 }
