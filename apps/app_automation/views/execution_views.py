@@ -1,7 +1,5 @@
 # -*- coding: utf-8 -*-
 """APP测试执行管理视图"""
-from importlib import import_module
-
 from apps.governance.access import mark, project_ids, scoped
 from apps.governance.policy import ProjectAccessMixin
 from rest_framework import viewsets, status
@@ -9,6 +7,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.filters import SearchFilter
+from django.conf import settings
 from django.db.models import F, Q
 from django_filters.rest_framework import DjangoFilterBackend
 from django.utils import timezone
@@ -24,6 +23,30 @@ from ..tasks import send_execution_update
 from .test_case_views import AppPagination
 
 logger = logging.getLogger(__name__)
+
+
+def _websocket_available(request):
+    # Django 将 ASGI scope 保存在 request.scope，WSGI 请求没有该属性。
+    if not getattr(request, 'scope', {}).get('testhub.app_websocket'):
+        return False
+    try:
+        from channels.layers import get_channel_layer
+
+        if get_channel_layer() is None:
+            return False
+        layer = settings.CHANNEL_LAYERS['default']
+        if layer['BACKEND'].startswith('channels_redis.'):
+            # 创建通道层时不会连接 Redis，短超时探测失败时让页面使用轮询。
+            from redis import Redis
+
+            for url in layer['CONFIG']['hosts']:
+                with Redis.from_url(url, socket_connect_timeout=0.4, socket_timeout=0.4) as redis:
+                    if not redis.ping():
+                        return False
+        return True
+    except Exception:
+        logger.warning('APP WebSocket 通道检查失败，将使用轮询')
+        return False
 
 
 class AppTestExecutionViewSet(ProjectAccessMixin, DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
@@ -70,17 +93,7 @@ class AppTestExecutionViewSet(ProjectAccessMixin, DestroyModelMixin, viewsets.Re
     @action(detail=False, methods=['get'])
     def ws_status(self, request):
         """检查 WebSocket 是否可用"""
-        try:
-            import_module('daphne')
-            from channels.layers import get_channel_layer
-            channel_layer = get_channel_layer()
-            ws_available = channel_layer is not None
-            # 检查是否通过 ASGI 服务器运行（非 runserver）
-            server_type = request.META.get('SERVER_SOFTWARE', '')
-            is_asgi = 'daphne' in server_type.lower() or request.META.get('asgi', False)
-            return Response({'websocket': ws_available and is_asgi})
-        except (ImportError, Exception):
-            return Response({'websocket': False})
+        return Response({'websocket': _websocket_available(request)})
 
     @action(detail=True, methods=['post'])
     def stop(self, request, pk=None):

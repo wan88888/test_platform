@@ -23,8 +23,9 @@ class _HttpRouter:
     MCP_ENABLED=False 时不分流，请求落到 Django 兜底视图返回 403。
     """
 
-    def __init__(self, django_app):
+    def __init__(self, django_app, *, app_websocket=False):
         self.django_app = django_app
+        self.app_websocket = app_websocket
 
     async def __call__(self, scope, receive, send):
         from django.conf import settings as django_settings
@@ -36,7 +37,8 @@ class _HttpRouter:
             from apps.mcp.server import mcp_bridge
             await mcp_bridge(scope, receive, send)
             return
-        await self.django_app(scope, receive, send)
+        # 只由实际挂载了 APP WebSocket 的入口声明能力，HTTP 降级时保持关闭。
+        await self.django_app({**scope, 'testhub.app_websocket': self.app_websocket}, receive, send)
 
 
 try:
@@ -53,7 +55,7 @@ try:
     )
 
     application = ProtocolTypeRouter({
-        "http": _HttpRouter(django_asgi_app),
+        "http": _HttpRouter(django_asgi_app, app_websocket=bool(app_automation_routing.websocket_urlpatterns)),
         "websocket": AllowedHostsOriginValidator(AuthMiddlewareStack(
             URLRouter(websocket_urlpatterns)
         )),
