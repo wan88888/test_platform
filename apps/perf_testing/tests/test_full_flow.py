@@ -27,7 +27,6 @@ from urllib.parse import urlparse, parse_qs
 os.environ.setdefault('DJANGO_ALLOW_ASYNC_UNSAFE', 'true')
 
 from django.contrib.auth import get_user_model
-from django.core.files import File
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -60,7 +59,7 @@ from apps.perf_testing.services.executor import (
     stop_execution,
 )
 from apps.perf_testing.services.sla import BreachDetector, evaluate
-from apps.perf_testing.services.variables import VariableContext, load_csv_file
+from apps.perf_testing.services.variables import VariableContext
 from apps.perf_testing.views import PerfBaselineViewSet, PerfExecutionViewSet
 
 User = get_user_model()
@@ -395,7 +394,6 @@ class ShareTokenAuthTest(PerfTestBase):
     def test_share_report_endpoint_e2e(self):
         """分享直链端到端：匿名浏览器直开 /report/?token= 应返回 200 HTML。"""
         from rest_framework.test import APIClient
-        from django.conf import settings
 
         with tempfile.TemporaryDirectory() as tmp:
             with self.settings(MEDIA_ROOT=tmp):

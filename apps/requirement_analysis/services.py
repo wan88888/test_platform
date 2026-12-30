@@ -1,10 +1,8 @@
-import os
-import json
 import time
 import uuid
 import asyncio
 import logging
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 from datetime import datetime
 
 from pypdf import PdfReader
@@ -13,8 +11,6 @@ try:
     import docx
 except ImportError:
     docx = None
-from django.conf import settings
-from django.core.files.storage import default_storage
 
 from .models import RequirementDocument, RequirementAnalysis, BusinessRequirement, GeneratedTestCase, AnalysisTask
 
@@ -258,7 +254,7 @@ class AIService:
             if "登录" in requirement.requirement_name:
                 test_cases.append({
                     "case_id": case_id,
-                    "title": f"验证用户使用有效凭证登录系统的认证流程和权限获取",
+                    "title": "验证用户使用有效凭证登录系统的认证流程和权限获取",
                     "priority": test_priority,
                     "precondition": "系统正常运行，测试用户账号已创建",
                     "test_steps": "1. 打开登录页面\n2. 输入有效的用户名和密码\n3. 点击登录按钮\n4. 检查登录结果和页面跳转",
@@ -267,7 +263,7 @@ class AIService:
             elif "数据" in requirement.requirement_name:
                 test_cases.append({
                     "case_id": case_id,
-                    "title": f"测试数据录入功能在各种输入场景下的验证机制和保存结果",
+                    "title": "测试数据录入功能在各种输入场景下的验证机制和保存结果",
                     "priority": test_priority,
                     "precondition": "系统正常运行，用户已登录具备数据操作权限",
                     "test_steps": "1. 进入数据录入页面\n2. 填写必填字段信息\n3. 提交数据\n4. 验证数据保存结果",
@@ -276,7 +272,7 @@ class AIService:
             elif "报告" in requirement.requirement_name:
                 test_cases.append({
                     "case_id": case_id,
-                    "title": f"验证报告生成功能在不同格式和数据量下的处理能力和输出质量",
+                    "title": "验证报告生成功能在不同格式和数据量下的处理能力和输出质量",
                     "priority": test_priority, 
                     "precondition": "系统正常运行，存在可用于生成报告的数据",
                     "test_steps": "1. 进入报告生成页面\n2. 选择报告类型和参数\n3. 点击生成报告\n4. 检查生成的报告内容和格式",

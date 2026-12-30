@@ -2,7 +2,7 @@ from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
 from apps.projects.models import Project, ProjectMember
-from apps.testcases.models import TestCase as TCModel, TestCaseStep, TestCaseComment
+from apps.testcases.models import TestCase as TCModel, TestCaseStep
 from apps.users.models import User
 
 # 注意：testcase-list / testcase-detail URL name 与 ui_automation 模块的 router 冲突，

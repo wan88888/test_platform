@@ -1,7 +1,7 @@
 from apps.governance.access import allowed, mark, scoped
 from apps.governance.policy import ProjectAccessMixin
 from rest_framework import mixins, viewsets, status
-from rest_framework.decorators import action, api_view
+from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from django.contrib.auth import get_user_model
@@ -11,20 +11,16 @@ from rest_framework import filters
 from rest_framework.exceptions import PermissionDenied
 from django.db import models, transaction
 from django.utils import timezone
-from django.http import HttpResponse, FileResponse, Http404, HttpResponseNotFound
-from django.views.static import serve
 from django.conf import settings
-from django.views.decorators.csrf import csrf_exempt
 import requests
 from apps.core.ai_endpoints import post_with_endpoint_fallback
 import time
 import os
 import json
 import logging
-import uuid
 import subprocess
 from types import SimpleNamespace
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from .models import (
     ApiProject, ApiCollection, ApiRequest, Environment,
@@ -874,7 +870,7 @@ class TestExecutionViewSet(ProjectAccessMixin, viewsets.ReadOnlyModelViewSet):
                             if os.path.exists(report_output_dir):
                                 try:
                                     shutil.rmtree(report_output_dir)
-                                except PermissionError as pe:
+                                except PermissionError:
                                     logger.warning(f"无法删除目录（权限不足）：{report_output_dir}，尝试清理内容")
                                     # 尝试只删除内容，保留目录
                                     for item in os.listdir(report_output_dir):
@@ -1485,7 +1481,6 @@ class ScheduledTaskViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     def _execute_task_async(self, task, execution_log):
         """异步执行任务"""
         import threading
-        from datetime import datetime
         
         # 添加测试日志
         import logging
@@ -1641,8 +1636,6 @@ class ScheduledTaskViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
         try:
             import logging
             logger = logging.getLogger(__name__)
-            from django.core.mail import send_mail
-            from django.conf import settings
 
             logger.info("=== _send_notification 方法被调用 ===")
             logger.info(f"任务ID: {task.id}, 任务名称: {task.name}, 执行状态: {success}")
@@ -1888,13 +1881,11 @@ class ScheduledTaskViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
 
             # 准备通知内容
             status_text = '成功' if success else '失败'
-            status_color = 'green' if success else 'red'
 
             # 执行统计：通过率、耗时、失败用例，各平台共用同一份正文
             result_data = execution_log.result if isinstance(execution_log.result, dict) else {}
             total_count = result_data.get('total_count') or 0
             passed_count = result_data.get('passed_count') or 0
-            failed_count = result_data.get('failed_count') or 0
             pass_rate = (passed_count * 100.0 / total_count) if total_count else 0.0
 
             # 耗时优先用 duration 字段，缺失时用起止时间相减
@@ -2241,11 +2232,10 @@ class OperationLogViewSet(viewsets.ReadOnlyModelViewSet):
     ordering = ['-created_at']
     
     def get_queryset(self):
-        """只返回当前用户相关的操作日志"""
+        """超级用户可查看所有日志，其他用户仅可查看自己的日志。"""
         user = self.request.user
-        # 可以根据需要调整权限逻辑，这里返回所有日志
         qs = OperationLog.objects.all()
-        return (qs if self.request.user.is_superuser else qs.filter(user=self.request.user)).order_by('-created_at')
+        return (qs if user.is_superuser else qs.filter(user=user)).order_by('-created_at')
 
 
 class ApiDashboardViewSet(viewsets.ViewSet):

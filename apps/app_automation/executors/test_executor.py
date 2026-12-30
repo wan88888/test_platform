@@ -144,7 +144,7 @@ class AppTestExecutor:
                             if any(pattern in line for pattern in important_patterns):
                                 logger.info(f"[pytest] {line}")
                 
-                log_file.write(f"\n[执行完毕]\n")
+                log_file.write("\n[执行完毕]\n")
             finally:
                 log_file.close()
             

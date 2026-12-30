@@ -1,11 +1,10 @@
 from apps.governance.access import allowed
 from apps.governance.policy import AdminWrite, ProjectAccessMixin
 from rest_framework import viewsets, status
-from rest_framework.decorators import action, api_view
+from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from django.contrib.auth import get_user_model
-from django.shortcuts import get_object_or_404
 from django.http import HttpResponse
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import filters
@@ -38,8 +37,7 @@ from .serializers import (
     PageObjectSerializer, PageObjectCreateSerializer, PageObjectElementSerializer,
     ScriptStepSerializer, ScriptElementUsageSerializer,
     ScriptAnalysisSerializer, ElementValidationSerializer, CodeGenerationSerializer,
-    TestCaseSerializer, TestCaseStepSerializer, TestCaseExecutionSerializer, TestCaseRunSerializer,
-    OperationRecordSerializer,
+    TestCaseSerializer, TestCaseStepSerializer, TestCaseExecutionSerializer, OperationRecordSerializer,
     UiScheduledTaskSerializer, UiNotificationLogSerializer, UiTaskNotificationSettingSerializer,
     AICaseSerializer, AIExecutionRecordSerializer
 )
@@ -425,7 +423,6 @@ class PageObjectViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
         if serializer.is_valid():
             language = serializer.validated_data['language']
             framework = serializer.validated_data['framework']
-            include_comments = serializer.validated_data['include_comments']
 
             try:
                 generated_code = page_object.generate_code(language)
@@ -672,11 +669,9 @@ class TestSuiteViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
     def add_script(self, request, pk=None):
         """向测试套件添加脚本"""
         test_suite = self.get_object()
-        data = request.data
-        data['test_suite'] = pk
-        serializer = TestSuiteScriptSerializer(data=data)
+        serializer = TestSuiteScriptSerializer(data=request.data)
         if serializer.is_valid():
-            serializer.save()
+            serializer.save(test_suite=test_suite)
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
@@ -823,7 +818,7 @@ class TestSuiteViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                 try:
                     test_suite.execution_status = 'failed'
                     test_suite.save()
-                    print(f"[测试套件] 已更新状态为失败")
+                    print("[测试套件] 已更新状态为失败")
                 except Exception as save_error:
                     print(f"[测试套件] 更新状态失败: {save_error}")
 
@@ -1080,7 +1075,7 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
             if step_result == 'success':
                 log_parts.append(f"- 元素点击成功 - 耗时 {execution_time}s")
             else:
-                log_parts.append(f"- 元素点击失败 - 元素未找到或不可点击")
+                log_parts.append("- 元素点击失败 - 元素未找到或不可点击")
 
         elif step.action_type == 'fill':
             log_parts.append(f"在元素 '{element_name}' 中输入文本")
@@ -1089,7 +1084,7 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
             if step_result == 'success':
                 log_parts.append(f"- 文本输入成功 - 耗时 {execution_time}s")
             else:
-                log_parts.append(f"- 文本输入失败 - 元素未找到或不可编辑")
+                log_parts.append("- 文本输入失败 - 元素未找到或不可编辑")
 
         elif step.action_type == 'getText':
             log_parts.append(f"获取元素 '{element_name}' 的文本内容")
@@ -1099,7 +1094,7 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                 mock_text = f"示例文本内容_{step.id}" if step.id else "示例文本内容"
                 log_parts.append(f"- 获取到文本: '{mock_text}' - 耗时 {execution_time}s")
             else:
-                log_parts.append(f"- 获取文本失败 - 元素未找到")
+                log_parts.append("- 获取文本失败 - 元素未找到")
 
         elif step.action_type == 'waitFor':
             log_parts.append(f"等待元素 '{element_name}' 出现")
@@ -1108,7 +1103,7 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
             if step_result == 'success':
                 log_parts.append(f"- 元素在 {execution_time}s 后出现")
             else:
-                log_parts.append(f"- 等待超时 - 元素未在指定时间内出现")
+                log_parts.append("- 等待超时 - 元素未在指定时间内出现")
 
         elif step.action_type == 'hover':
             log_parts.append(f"在元素 '{element_name}' 上悬停")
@@ -1116,7 +1111,7 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
             if step_result == 'success':
                 log_parts.append(f"- 悬停操作成功 - 耗时 {execution_time}s")
             else:
-                log_parts.append(f"- 悬停操作失败 - 元素未找到")
+                log_parts.append("- 悬停操作失败 - 元素未找到")
 
         elif step.action_type == 'scroll':
             log_parts.append(f"滚动到元素 '{element_name}'")
@@ -1124,34 +1119,34 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
             if step_result == 'success':
                 log_parts.append(f"- 滚动操作成功 - 耗时 {execution_time}s")
             else:
-                log_parts.append(f"- 滚动操作失败 - 元素未找到")
+                log_parts.append("- 滚动操作失败 - 元素未找到")
 
         elif step.action_type == 'screenshot':
-            log_parts.append(f"执行截图操作")
+            log_parts.append("执行截图操作")
             if step.element:
                 log_parts.append(f"- 截图范围: 元素 '{element_name}'")
             else:
-                log_parts.append(f"- 截图范围: 整个页面")
+                log_parts.append("- 截图范围: 整个页面")
             if step_result == 'success':
                 screenshot_name = f"screenshot_{int(time.time())}.png"
                 log_parts.append(f"- 截图保存成功: {screenshot_name} - 耗时 {execution_time}s")
             else:
-                log_parts.append(f"- 截图保存失败")
+                log_parts.append("- 截图保存失败")
 
         elif step.action_type == 'assert':
-            log_parts.append(f"执行断言验证")
+            log_parts.append("执行断言验证")
             log_parts.append(f"- 断言类型: {step.assert_type}")
             if step.assert_value:
                 log_parts.append(f"- 期望值: '{step.assert_value}'")
             if step_result == 'success':
                 log_parts.append(f"- 断言通过 - 耗时 {execution_time}s")
             else:
-                log_parts.append(f"- 断言失败 - 实际值与期望值不匹配")
+                log_parts.append("- 断言失败 - 实际值与期望值不匹配")
 
         elif step.action_type == 'wait':
-            log_parts.append(f"固定等待")
+            log_parts.append("固定等待")
             log_parts.append(f"- 等待时间: {step.wait_time / 1000}秒")
-            log_parts.append(f"- 等待完成")
+            log_parts.append("- 等待完成")
 
         else:
             # 默认处理其他操作类型
@@ -1484,7 +1479,7 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                                     execution_logs.append(
                                         f"  定位器: {element_data['locator_strategy']}={element_data['locator_value']}")
                                 else:
-                                    execution_logs.append(f"  (此步骤不需要元素)")
+                                    execution_logs.append("  (此步骤不需要元素)")
 
                                 try:
                                     success, step_log, screenshot_base64 = engine.execute_step(step, element_data or {})
@@ -1527,7 +1522,7 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                                                 'timestamp': timezone.now().isoformat()
                                                 # 移除 loaded 和 error 字段，让前端自行处理
                                             })
-                                            execution_logs.append(f"  📸 失败截图已捕获")
+                                            execution_logs.append("  📸 失败截图已捕获")
 
                                         return False
 
@@ -1668,11 +1663,11 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                                         execution_logs.append(
                                             f"  定位器: {element_data['locator_strategy']}={element_data['locator_value']}")
                                     else:
-                                        execution_logs.append(f"  (此步骤不需要元素)")
+                                        execution_logs.append("  (此步骤不需要元素)")
 
                                     # 执行步骤
                                     try:
-                                        execution_logs.append(f"  [调试] 准备执行步骤...")
+                                        execution_logs.append("  [调试] 准备执行步骤...")
                                         success, step_log, screenshot_base64 = await engine.execute_step(step,
                                                                                                          element_data or {})
                                         execution_logs.append(f"  [调试] 步骤执行完成, success={success}")
@@ -1691,7 +1686,7 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
 
                                         # 如果步骤失败,保存截图
                                         if not success:
-                                            execution_logs.append(f"  [调试] 检测到步骤失败,准备处理...")
+                                            execution_logs.append("  [调试] 检测到步骤失败,准备处理...")
                                             execution_result['status'] = 'failed'
 
                                             # 获取失败的元素信息
@@ -1721,9 +1716,9 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                                                 'timestamp': timezone.now().isoformat()
                                                 # 移除 loaded 和 error 字段，让前端自行处理
                                             })
-                                            execution_logs.append(f"  📸 失败截图已捕获")
+                                            execution_logs.append("  📸 失败截图已捕获")
 
-                                            execution_logs.append(f"  [调试] 步骤失败,准备退出执行...")
+                                            execution_logs.append("  [调试] 步骤失败,准备退出执行...")
                                             return False
 
                                         # 如果是截图步骤且成功,也保存截图
@@ -1782,7 +1777,7 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
                                         except:
                                             pass
 
-                                        execution_logs.append(f"  [调试] 发生异常,准备退出执行...")
+                                        execution_logs.append("  [调试] 发生异常,准备退出执行...")
                                         return False
 
                                 # 所有步骤都成功
@@ -1840,7 +1835,7 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
             execution_logs.append("执行环境信息:")
             execution_logs.append(f"- 执行引擎: {engine_type.upper()}")
             execution_logs.append(f"- 浏览器: {request.data.get('browser', 'chrome').capitalize()}")
-            execution_logs.append(f"- 屏幕分辨率: 1920x1080")
+            execution_logs.append("- 屏幕分辨率: 1920x1080")
             execution_logs.append(f"- 总执行时间: {total_time}秒")
 
             if screenshots:
@@ -1861,7 +1856,6 @@ class TestCaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
             execution.save()
             logger.info(f"[调试] 执行结果已保存: execution.status = {execution.status}")
 
-            serializer = TestCaseExecutionSerializer(execution)
             # 格式化错误信息为统一的对象格式
             errors = []
             if detailed_errors:
@@ -3051,10 +3045,10 @@ class AICaseViewSet(ProjectAccessMixin, viewsets.ModelViewSet):
         ).distinct()
 
     def perform_create(self, serializer):
-        instance = serializer.save(created_by=self.request.user)
+        serializer.save(created_by=self.request.user)
 
     def perform_update(self, serializer):
-        instance = serializer.save()
+        serializer.save()
 
     def perform_destroy(self, instance):
         instance.delete()
@@ -3975,9 +3969,7 @@ class UiDashboardViewSet(viewsets.ViewSet):
         # 测试用例数量
         test_case_count = TestCase.objects.filter(project_id__in=project_ids).count()
 
-        # 测试套件数量（包含用例总数）
-        suite_count = TestSuite.objects.filter(project_id__in=project_ids).count()
-
+        # 仪表盘的 suite_count 统计套件包含的用例总数。
         from .models import TestSuiteTestCase
         suite_test_case_count = TestSuiteTestCase.objects.filter(
             test_suite__project_id__in=project_ids

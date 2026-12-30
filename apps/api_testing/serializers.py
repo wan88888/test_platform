@@ -3,7 +3,6 @@ from rest_framework import serializers
 from .redaction import MASK, redact, restore_masked
 from django.contrib.auth import get_user_model
 from django.utils import timezone
-from datetime import datetime
 
 
 class NullableDateField(serializers.DateField):
@@ -396,7 +395,7 @@ class ScheduledTaskSerializer(serializers.ModelSerializer):
         from .models import TaskNotificationSetting
         import logging
         logger = logging.getLogger(__name__)
-        logger.info(f"=== 开始创建通知设置 ===")
+        logger.info("=== 开始创建通知设置 ===")
         logger.info(
             f"任务ID: {task.id}, 通知类型: {notification_type}, 成功通知: {task.notify_on_success}, 失败通知: {task.notify_on_failure}")
 

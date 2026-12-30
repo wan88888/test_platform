@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
 """APP测试执行管理视图"""
+from importlib import import_module
+
 from apps.governance.access import mark, project_ids, scoped
 from apps.governance.policy import ProjectAccessMixin
 from rest_framework import viewsets, status
@@ -69,12 +71,10 @@ class AppTestExecutionViewSet(ProjectAccessMixin, DestroyModelMixin, viewsets.Re
     def ws_status(self, request):
         """检查 WebSocket 是否可用"""
         try:
-            import daphne
+            import_module('daphne')
             from channels.layers import get_channel_layer
             channel_layer = get_channel_layer()
-            ws_available = channel_layer is not None and not isinstance(
-                channel_layer, type(None)
-            )
+            ws_available = channel_layer is not None
             # 检查是否通过 ASGI 服务器运行（非 runserver）
             server_type = request.META.get('SERVER_SOFTWARE', '')
             is_asgi = 'daphne' in server_type.lower() or request.META.get('asgi', False)

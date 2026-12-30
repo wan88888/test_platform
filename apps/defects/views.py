@@ -8,8 +8,8 @@ import csv
 import os
 from datetime import timedelta
 
-from django.db import models, transaction
-from django.db.models import Count, Q
+from django.db import transaction
+from django.db.models import Count
 from django.db.models.functions import TruncDate
 from django.http import HttpResponse
 from django.utils import timezone
@@ -23,11 +23,10 @@ from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
-from apps.projects.models import Project, ProjectMember
 from apps.users.models import User
 from apps.versions.models import Version
 from .attachments import validate_attachment
-from .models import Defect, DefectAttachment, DefectComment, DefectTransition
+from .models import Defect, DefectAttachment, DefectTransition
 from .serializers import (
     DefectActionSerializer,
     DefectAttachmentSerializer,
